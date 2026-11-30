@@ -10,6 +10,7 @@ Read README.md, docs/ARCHITECTURE.md, docs/API.md, docs/DESIGN.md and SECURITY.m
 - UI state keys are currently stable Chinese identifiers; translate at presentation boundaries, not by renaming persisted keys. Update values, values-zh and values-b+zh+Hant resources together. Podcast titles/authors retain their original language. Cache keys include language and an account digest.
 - Playback controls use MediaController events, not the position poll, for play/pause/buffering. System media cards must open the full player.
 - Keep motion restrained and non-bouncy for full-player transitions. Retain physical screen-corner adaptation, navigation insets and keyboard safety. Do not treat project timings as official Xiaomi constants.
+- Release notes live in docs/release-notes/<version>.md and must contain concise Chinese and English sections. The release workflow must use that file instead of generated commit notes.
 - Keep icon source artwork and adaptive resources in sync. Do not redistribute assets from third-party reference apps. Existing references were studied, not vendored.
 - Write tests for meaningful data/state changes. For gestures, report actual device evidence and limitations; static screenshots do not prove frame-by-frame smoothness.
 - API write probes require an explicitly authorized test account and the appropriate command flag. Do not run them against contributors' accounts automatically.

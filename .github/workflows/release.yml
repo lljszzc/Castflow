@@ -70,8 +70,13 @@ jobs:
           VERSION_NAME=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n1)
           VERSION_CODE=$(sed -n 's/.*versionCode = \([0-9][0-9]*\).*/\1/p' app/build.gradle.kts | head -n1)
           test "$GITHUB_REF_NAME" = "v$VERSION_NAME" || { echo "Tag $GITHUB_REF_NAME does not match $VERSION_NAME"; exit 1; }
+          NOTES="../docs/release-notes/$VERSION_NAME.md"
+          test -f "$NOTES"
+          grep -q '^### 中文$' "$NOTES"
+          grep -q '^### English$' "$NOTES"
           echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "notes=docs/release-notes/$VERSION_NAME.md" >> "$GITHUB_OUTPUT"
       - name: Unit tests, lint and signed APK
         if: steps.signing.outputs.available == 'true'
         run: ./gradlew testDebugUnitTest lintDebug assembleRelease --no-daemon
@@ -91,14 +96,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ASSET="Castflow-${{ steps.version.outputs.name }}.apk"
+          NOTES="${{ steps.version.outputs.notes }}"
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "$ASSET" --clobber
             gh release edit "$GITHUB_REF_NAME" \
-              --title "Castflow ${{ steps.version.outputs.name }}"
+              --title "Castflow ${{ steps.version.outputs.name }}" \
+              --notes-file "$NOTES"
           else
             gh release create "$GITHUB_REF_NAME" "$ASSET" \
               --title "Castflow ${{ steps.version.outputs.name }}" \
-              --generate-notes
+              --notes-file "$NOTES"
           fi
       - name: Upload release artifact
         if: steps.signing.outputs.available == 'true'
