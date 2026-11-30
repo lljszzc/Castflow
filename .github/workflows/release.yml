@@ -15,7 +15,7 @@ jobs:
       run:
         working-directory: android-client
     env:
-      CASTFLOW_KEYSTORE_FILE: ${{ runner.temp }}/castflow-release.jks
+      CASTFLOW_KEYSTORE_FILE: ${{ github.workspace }}/castflow-release.jks
       CASTFLOW_KEYSTORE_PASSWORD: ${{ secrets.CASTFLOW_KEYSTORE_PASSWORD }}
       CASTFLOW_KEY_ALIAS: ${{ secrets.CASTFLOW_KEY_ALIAS }}
       CASTFLOW_KEY_PASSWORD: ${{ secrets.CASTFLOW_KEY_PASSWORD }}
