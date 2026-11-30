@@ -19,6 +19,8 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import kotlinx.coroutines.launch
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.basicMarquee
@@ -42,6 +44,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 
 private fun clock(ms: Long): String { val total = ms.coerceAtLeast(0) / 1000; return "${total / 60}:${(total % 60).toString().padStart(2,'0')}" }
 @OptIn(ExperimentalMaterial3Api::class)
@@ -50,14 +54,11 @@ private fun clock(ms: Long): String { val total = ms.coerceAtLeast(0) / 1000; re
     sourceBounds: androidx.compose.ui.geometry.Rect?, onQueue: () -> Unit, onSave: () -> Unit, onSleep: (Int) -> Unit, onStatusCoverage: (Boolean) -> Unit) {
     val theme = CastflowTokens.colors
     val extracted = rememberArtworkColors(item.artwork)
-    val palette = if (theme.isDark) {
-        ArtworkColors(theme.playerBackground, Color.White, theme.playerBackground)
-    } else {
-        extracted.copy(background = extracted.playerBackground, foreground = Color.White)
-    }
+    val palette = extracted.copy(background = extracted.playerBackground, foreground = Color.White)
     val context = LocalContext.current
     val background by animateColorAsState(palette.background.copy(alpha = 1f), label = "playerBackdrop")
     var menu by remember { mutableStateOf(false) }
+    var menuAnchor by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     var sleep by remember { mutableStateOf(false) }
     var speed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -77,9 +78,8 @@ private fun clock(ms: Long): String { val total = ms.coerceAtLeast(0) / 1000; re
         animationSpec = tween(480, easing = MotionTokens.enter),
         label = "playbackCoverScale"
     )
-    val nativeInsets = androidx.compose.ui.platform.LocalView.current.rootWindowInsets
     val fallbackRadius = with(density) { 32.dp.toPx() }
-    val cornerRadii = remember(nativeInsets) { (0..3).map { nativeInsets?.getRoundedCorner(it)?.radius?.toFloat() ?: fallbackRadius } }
+    val cornerRadii = screenCornerRadii(fallbackRadius)
     val source = remember(window) { sourceBounds ?: androidx.compose.ui.geometry.Rect(0f,heightPx- with(density) { 70.dp.toPx() },screenWidth,heightPx) }
     val offset = remember { Animatable(heightPx) }
     val velocity = remember { VelocityTracker() }
@@ -132,7 +132,9 @@ private fun clock(ms: Long): String { val total = ms.coerceAtLeast(0) / 1000; re
     }
     val collapsed = ((offset.value + dragOffset) / heightPx).coerceIn(0f,1f)
     val expanded = 1f - collapsed
-    Box(Modifier.fillMaxSize()) {
+    val playerGlass = remember { HazeState() }
+    CompositionLocalProvider(LocalGlassState provides playerGlass) {
+    Box(Modifier.fillMaxSize().hazeSource(playerGlass)) {
     // Keep the rounded transition, then fill the rectangular capture bounds once expanded.
     Box(Modifier.fillMaxSize().background(background.copy(alpha = ((expanded - .92f) / .08f).coerceIn(0f,1f))))
     Box(Modifier.fillMaxSize().graphicsLayer {
@@ -195,8 +197,11 @@ private fun clock(ms: Long): String { val total = ms.coerceAtLeast(0) / 1000; re
                         // Offset the fixed action group by the trailing icon's optical inset.
                         Row(Modifier.offset(x = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             SoftIconButton(onSave, Modifier.background(palette.foreground.copy(alpha = .12f), RoundedCornerShape(50))) { LocalizedIcon(Icons.Rounded.StarOutline, "保存单集") }
-                            Box { SoftIconButton(onClick = { menu = true }) { LocalizedIcon(Icons.Rounded.MoreVert, "更多播放操作") }
-                                if(menu) GlassMenu(listOf("播放速度" to { speed = true }, "睡眠定时" to { sleep = true }), { menu = false })
+                            Box {
+                                SoftIconButton(
+                                    onClick = { menu = true },
+                                    modifier = Modifier.onGloballyPositioned { menuAnchor = it.boundsInWindow() }
+                                ) { LocalizedIcon(Icons.Rounded.MoreVert, "更多播放操作") }
                             }
                         }
                     }
@@ -230,8 +235,21 @@ private fun clock(ms: Long): String { val total = ms.coerceAtLeast(0) / 1000; re
         .size(with(density) { side.toDp() })
         .clip(RoundedCornerShape((15f-8f*collapsed).dp)))
     }
+    if (menu) {
+        menuAnchor?.let { anchor ->
+            GlassMenu(
+                anchorBounds = anchor,
+                actions = listOf(
+                    GlassMenuAction("播放速度", Icons.Rounded.Speed) { speed = true },
+                    GlassMenuAction("睡眠定时", Icons.Rounded.Bedtime) { sleep = true }
+                ),
+                onDismiss = { menu = false }
+            )
+        }
+    }
     if(speed) SoftOptions("播放速度", listOf(.75f,1f,1.25f,1.5f,1.75f,2f).map { rate -> "${rate}×" to { onSpeed(rate); speed = false } }, { speed = false })
     if(sleep) SoftOptions("睡眠定时", listOf(0,15,30,45,60).map { minutes -> (if(minutes == 0) "取消定时" else "$minutes 分钟后暂停") to { onSleep(minutes); sleep = false } }, { sleep = false })
+    }
 }
 
 

@@ -1,9 +1,37 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id("org.jetbrains.kotlin.plugin.compose") }
+
+val releaseKeystore = System.getenv("CASTFLOW_KEYSTORE_FILE")
+val releaseStorePassword = System.getenv("CASTFLOW_KEYSTORE_PASSWORD")
+val releaseKeyAlias = System.getenv("CASTFLOW_KEY_ALIAS")
+val releaseKeyPassword = System.getenv("CASTFLOW_KEY_PASSWORD")
+
 android {
     namespace = "dev.podcast.nativeapp"
     compileSdk = 36
-    defaultConfig { applicationId = "dev.podcast.nativeapp"; minSdk = 31; targetSdk = 36; versionCode = 10202; versionName = "1.2.2" }
+    defaultConfig {
+        applicationId = "dev.podcast.nativeapp"
+        minSdk = 29
+        targetSdk = 36
+        versionCode = 10300
+        versionName = "1.3.0"
+    }
+    signingConfigs {
+        if (releaseKeystore != null && releaseStorePassword != null && releaseKeyAlias != null && releaseKeyPassword != null) {
+            create("castflowRelease") {
+                storeFile = file(releaseKeystore)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
     buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.findByName("castflowRelease") ?: signingConfigs.getByName("debug")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+        }
         create("performance") {
             initWith(getByName("release"))
             signingConfig = signingConfigs.getByName("debug")
@@ -21,7 +49,7 @@ android {
             isShrinkResources = false
         }
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }

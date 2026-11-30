@@ -74,7 +74,7 @@ import androidx.compose.ui.unit.*
             translationY = size.height * (1f - progress.value)
             alpha = progress.value
         }.padding(bottom = dockBottomLift()).imePadding().padding(horizontal = 16.dp)
-            .fillMaxWidth().heightIn(max = height * .88f)) {
+            .fillMaxWidth().heightIn(max = height * .88f), variant = GlassVariant.Sheet) {
             CompositionLocalProvider(LocalContentColor provides resolvedContent) {
                 Column(Modifier.fillMaxWidth().background(resolvedContainer.copy(alpha = .45f))) {
                     val dismissLabel = stringResource(R.string.dismiss_sheet)

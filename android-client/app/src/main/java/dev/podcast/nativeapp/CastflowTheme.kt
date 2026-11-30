@@ -11,8 +11,15 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
+enum class CastflowAppearance {
+    Light,
+    DarkGray,
+    OledBlack
+}
+
 @Immutable
 data class CastflowColorTokens(
+    val appearance: CastflowAppearance,
     val isDark: Boolean,
     val background: Color,
     val elevated: Color,
@@ -40,6 +47,7 @@ data class CastflowColorTokens(
 )
 
 private val LightColors = CastflowColorTokens(
+    appearance = CastflowAppearance.Light,
     isDark = false,
     background = Color.White,
     elevated = Color.White,
@@ -67,6 +75,7 @@ private val LightColors = CastflowColorTokens(
 )
 
 private val DarkGrayColors = CastflowColorTokens(
+    appearance = CastflowAppearance.DarkGray,
     isDark = true,
     background = Color(0xFF17191C),
     elevated = Color(0xFF1E2125),
@@ -94,6 +103,7 @@ private val DarkGrayColors = CastflowColorTokens(
 )
 
 private val OledBlackColors = CastflowColorTokens(
+    appearance = CastflowAppearance.OledBlack,
     isDark = true,
     background = Color.Black,
     elevated = Color(0xFF08090A),

@@ -26,7 +26,7 @@ import coil.compose.AsyncImage
     onTab: (String) -> Unit, onExpand: () -> Unit, onPlayer: () -> Unit, onToggle: () -> Unit, onNext: () -> Unit, onPlayerBounds: (androidx.compose.ui.geometry.Rect) -> Unit) {
     val colors = CastflowTokens.colors
     val tabs = listOf("主页" to Icons.Rounded.Home, "新发现" to Icons.Rounded.Explore, "资料库" to Icons.Rounded.LibraryMusic, "搜索" to Icons.Rounded.Search)
-    val motion by animateFloatAsState(if(compact) 1f else 0f,spring(dampingRatio = 1f,stiffness = 340f),label = "dockMorph")
+    val motion by animateFloatAsState(if(compact) 1f else 0f, MotionTokens.dockMorph(), label = "dockMorph")
     val p = motion.coerceIn(0f,1f)
     val lift = dockBottomLift()
     val activeTab = if (tab == "排行榜") "新发现" else tab

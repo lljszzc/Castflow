@@ -1,51 +1,201 @@
 package dev.podcast.nativeapp
-import androidx.compose.animation.core.*
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.unit.*
-import androidx.compose.ui.window.*
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.launch
+import kotlin.math.max
 
-@Composable fun GlassMenu(actions: List<Pair<String, () -> Unit>>, onDismiss: () -> Unit) {
+data class GlassMenuAction(
+    val title: String,
+    val icon: ImageVector,
+    val dividerAfter: Boolean = false,
+    val action: () -> Unit
+)
+
+fun primaryMenuActions(
+    onEditPins: () -> Unit,
+    onEditCategories: () -> Unit,
+    onSettings: () -> Unit,
+    onAccount: () -> Unit
+): List<GlassMenuAction> = listOf(
+    GlassMenuAction("编辑置顶项", Icons.Rounded.PushPin) { onEditPins() },
+    GlassMenuAction("编辑类别", Icons.Rounded.Tune, dividerAfter = true) { onEditCategories() },
+    GlassMenuAction("设置", Icons.Rounded.Settings) { onSettings() },
+    GlassMenuAction("账户", Icons.Rounded.Person) { onAccount() }
+)
+
+internal fun glassMenuPosition(
+    anchor: IntRect,
+    popupSize: IntSize,
+    windowSize: IntSize,
+    margin: Int,
+    gap: Int
+): IntOffset {
+    val maxX = max(margin, windowSize.width - popupSize.width - margin)
+    val maxY = max(margin, windowSize.height - popupSize.height - margin)
+    val x = (anchor.right - popupSize.width).coerceIn(margin, maxX)
+    val y = (anchor.bottom + gap).coerceIn(margin, maxY)
+    return IntOffset(x, y)
+}
+
+private class AnchoredMenuPositionProvider(
+    private val anchor: IntRect,
+    private val marginPx: Int,
+    private val gapPx: Int
+) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize
+    ): IntOffset = glassMenuPosition(anchor, popupContentSize, windowSize, marginPx, gapPx)
+}
+
+@Composable
+fun GlassMenu(
+    anchorBounds: Rect,
+    actions: List<GlassMenuAction>,
+    onDismiss: () -> Unit
+) {
     val colors = CastflowTokens.colors
-    val offsetY = with(androidx.compose.ui.platform.LocalDensity.current) { 48.dp.roundToPx() }
+    val density = LocalDensity.current
+    val window = LocalWindowInfo.current.containerSize
+    val menuWidth = with(density) {
+        (window.width.toDp() * .48f).coerceIn(180.dp, 204.dp)
+    }
+    val menuHeight = 10.dp + 52.dp * actions.size + 7.dp * actions.count { it.dividerAfter }
+    val marginPx = with(density) { 12.dp.roundToPx() }
+    val gapPx = with(density) { 8.dp.roundToPx() }
+    val provider = remember(anchorBounds, marginPx, gapPx) {
+        AnchoredMenuPositionProvider(
+            IntRect(
+                left = anchorBounds.left.toInt(),
+                top = anchorBounds.top.toInt(),
+                right = anchorBounds.right.toInt(),
+                bottom = anchorBounds.bottom.toInt()
+            ),
+            marginPx,
+            gapPx
+        )
+    }
     val progress = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     var closing by remember { mutableStateOf(false) }
     var selected by remember { mutableIntStateOf(-1) }
     val dismiss by rememberUpdatedState(onDismiss)
-    LaunchedEffect(Unit) { progress.animateTo(1f,tween(220,easing = MotionTokens.enter)) }
+    LaunchedEffect(Unit) { progress.animateTo(1f, tween(190, easing = MotionTokens.enter)) }
+
     fun close(action: (() -> Unit)? = null) {
-        if(closing) return
+        if (closing) return
         closing = true
         scope.launch {
-            progress.animateTo(0f,tween(150,easing = MotionTokens.exit))
+            progress.animateTo(0f, tween(130, easing = MotionTokens.exit))
             dismiss()
             action?.invoke()
         }
     }
-    Popup(alignment = Alignment.TopEnd, offset = IntOffset(0,offsetY), onDismissRequest = { close() }, properties = PopupProperties(focusable = true)) {
-        Glass(Modifier.width(174.dp).graphicsLayer {
-            transformOrigin = TransformOrigin(1f,0f)
-            alpha = progress.value
-            scaleX = .92f + .08f*progress.value
-            scaleY = scaleX
-            translationY = (1f-progress.value)*-8.dp.toPx()
-        }) { Column(Modifier.padding(6.dp)) {
-            actions.forEachIndexed { index, (title, action) ->
-                LocalizedText(title, modifier = Modifier.fillMaxWidth()
-                    .background(if(selected == index) colors.selection else Color.Transparent,RoundedCornerShape(16.dp))
-                    .glassTap { if(!closing) { selected = index; close(action) } }
-                    .padding(horizontal = 12.dp, vertical = 15.dp), color = colors.text, fontSize = 16.sp)
+
+    Popup(
+        popupPositionProvider = provider,
+        onDismissRequest = { close() },
+        properties = PopupProperties(focusable = true)
+    ) {
+        Glass(
+            Modifier
+                .width(menuWidth)
+                .height(menuHeight)
+                .graphicsLayer {
+                    transformOrigin = TransformOrigin(1f, 0f)
+                    alpha = progress.value
+                    scaleX = .96f + .04f * progress.value
+                    scaleY = scaleX
+                    translationY = (1f - progress.value) * -6.dp.toPx()
+                },
+            shape = RoundedCornerShape(28.dp)
+        ) {
+            Column(Modifier.padding(5.dp)) {
+                actions.forEachIndexed { index, item ->
+                    val rowAlpha by animateFloatAsState(
+                        if (selected == -1 || selected == index) 1f else .55f,
+                        tween(120),
+                        label = "menuRow"
+                    )
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .graphicsLayer { alpha = rowAlpha }
+                            .background(
+                                if (selected == index) colors.selection else Color.Transparent,
+                                RoundedCornerShape(18.dp)
+                            )
+                            .glassTap {
+                                if (!closing) {
+                                    selected = index
+                                    close(item.action)
+                                }
+                            }
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(11.dp)
+                    ) {
+                        LocalizedIcon(item.icon, null, Modifier.size(22.dp), tint = colors.text)
+                        LocalizedText(item.title, fontSize = 16.sp, color = colors.text)
+                    }
+                    if (item.dividerAfter) {
+                        HorizontalDivider(
+                            Modifier.padding(horizontal = 14.dp, vertical = 3.dp),
+                            color = colors.dividerStrong
+                        )
+                    }
+                }
             }
-        } }
+        }
     }
 }

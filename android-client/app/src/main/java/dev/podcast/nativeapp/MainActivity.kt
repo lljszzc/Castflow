@@ -17,7 +17,8 @@ import androidx.activity.compose.setContent
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.lazy.rememberLazyListState
-import dev.chrisbanes.haze.*
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,8 +26,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -39,12 +42,18 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.input.nestedscroll.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
@@ -78,6 +87,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         acceptIntent(intent)
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT), navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT))
+        AppUpdater.get(applicationContext).initializeOnColdStart()
         setContent {
             val context = LocalContext.current
             val themePreferences = remember { ThemePreferences(context.applicationContext) }
@@ -168,6 +178,7 @@ private fun sessionToken(): String? = CookieManager.getInstance().getCookie("htt
     val colors = CastflowTokens.colors
     val scope = rememberCoroutineScope()
     val api = remember { Api(::sessionToken) }
+    val appUpdater = remember { AppUpdater.get(context.applicationContext) }
     var compact by remember { mutableStateOf(false) }
     val gestureThreshold = with(LocalDensity.current) { 18.dp.toPx() }
     val downloads = remember { Downloads(context.applicationContext) }
@@ -176,11 +187,16 @@ private fun sessionToken(): String? = CookieManager.getInstance().getCookie("htt
     var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(shortcutDestination?.tab ?: "主页") }
     var section by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(shortcutDestination?.section ?: "概览") }
     val libraryPreferences = remember { LibraryPreferences(context) }
+    var autoCheckUpdates by remember {
+        mutableStateOf(appUpdater.autoCheckUpdatesEnabled)
+    }
     var layoutRevision by remember { mutableIntStateOf(0) }
     var menu by remember { mutableStateOf(false) }
+    var menuAnchor by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     var editor by remember { mutableStateOf<String?>(null) }
     var appSettings by remember { mutableStateOf(false) }
-    var themeSettings by remember { mutableStateOf(false) }
+    var updateDialog by remember { mutableStateOf(false) }
+    var updateGlassState by remember { mutableStateOf<HazeState?>(null) }
     var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var detail by remember { mutableStateOf<PodcastItem?>(null) }
     var episodeInfo by remember { mutableStateOf<PodcastItem?>(null) }
@@ -451,6 +467,21 @@ private fun sessionToken(): String? = CookieManager.getInstance().getCookie("htt
         LaunchedEffect(Unit) { pageMotion.animateTo(1f, MotionTokens.page()) }
         val savedPosition = PageMemory.positions[pageKey]
         val pageListState = rememberLazyListState(savedPosition?.first ?: 0, savedPosition?.second ?: 0)
+        var searchTitleHeightPx by remember { mutableFloatStateOf(0f) }
+        val searchCollapsed by remember(pageListState, searchTitleHeightPx, searchRoot) {
+            derivedStateOf {
+                searchRoot != null && searchFieldCollapsed(
+                    firstVisibleItemIndex = pageListState.firstVisibleItemIndex,
+                    firstVisibleItemOffset = pageListState.firstVisibleItemScrollOffset,
+                    titleHeightPx = searchTitleHeightPx
+                )
+            }
+        }
+        val searchMorph by animateFloatAsState(
+            targetValue = if (searchCollapsed) 1f else 0f,
+            animationSpec = MotionTokens.dockMorph(),
+            label = "searchMorph"
+        )
         val currentPageKey by rememberUpdatedState(pageKey)
         DisposableEffect(pageListState, pageMotionKey) {
             onDispose {
@@ -473,22 +504,35 @@ private fun sessionToken(): String? = CookieManager.getInstance().getCookie("htt
                 return Offset.Zero
             }
         } }
+        Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().graphicsLayer {
             val progress = pageMotion.value
             alpha = .86f + .14f * progress
             translationY = (1f - progress) * pageEntranceOffset
         }.hazeSource(LocalGlassState.current).background(bg).nestedScroll(scrollIntent), state = pageListState, contentPadding = PaddingValues(start = 22.dp, top = statusBarTop, end = 22.dp, bottom = (padding.calculateBottomPadding() + 92.dp).coerceAtLeast(200.dp)), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            item { Row(Modifier.fillMaxWidth().padding(top = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (browseCategory != null || detail != null || tab == "排行榜" || (tab == "资料库" && section != "概览")) SoftIconButton(onClick = { if (detail != null) detail = null else if(browseCategory != null) browseCategory = null else if(tab == "资料库") section = "概览" else { tab = "新发现"; section = "概览" } }) { LocalizedIcon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") }
-                LocalizedText(if(detail != null) "" else browseCategory?.title ?: tab, Modifier.weight(1f), fontSize = 32.sp, fontWeight = FontWeight.Bold, maxLines = 2)
-                Box {
-                    MoreMenuButton(onClick = { menu = true })
-                    if(menu) GlassMenu(listOf(
-                        "编辑置顶项" to { editor = "编辑置顶项" }, "编辑类别" to { editor = "编辑类别" },
-                        "设置" to { appSettings = true }, "账户" to { auth = true }
-                    ), { menu = false })
-                }
-            } }
+            item(key = "page-header") {
+                PageHeader(
+                    title = if (detail != null) "" else browseCategory?.title ?: tab,
+                    showBack = browseCategory != null || detail != null || tab == "排行榜" || (tab == "资料库" && section != "概览"),
+                    onBack = {
+                        if (detail != null) detail = null
+                        else if (browseCategory != null) browseCategory = null
+                        else if (tab == "资料库") section = "概览"
+                        else {
+                            tab = "新发现"
+                            section = "概览"
+                        }
+                    },
+                    modifier = Modifier
+                        .graphicsLayer { alpha = .86f + .14f * pageMotion.value }
+                        .onGloballyPositioned {
+                            if (searchRoot != null) searchTitleHeightPx = it.size.height.toFloat()
+                        }
+                )
+            }
+            if (searchRoot != null) {
+                item(key = "fixed-search-space") { Spacer(Modifier.height(76.dp)) }
+            }
             if (detail != null) item { val show = detail ?: return@item; Column(verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 AsyncImage(show.artwork, show.title, Modifier.fillMaxWidth(.72f).aspectRatio(1f).clip(RoundedCornerShape(18.dp)))
                 androidx.compose.material3.Text(show.title, fontSize = 26.sp, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
@@ -503,7 +547,6 @@ private fun sessionToken(): String? = CookieManager.getInstance().getCookie("htt
                 Row { SoftTextButton(onClick = { update(show, false) }) { LocalizedText("取消关注", color = ink) }; SoftTextButton(onClick = { expanded = !expanded }) { LocalizedText(if(expanded) "收起简介" else "更多", color = ink) } }
                 LocalizedText("单集", Modifier.align(Alignment.Start), fontSize = 24.sp, fontWeight = FontWeight.Bold)
             } }
-            if (tab == "搜索" && detail == null && browseCategory == null) item { OutlinedTextField(query, { query = it; browseCategory = null }, modifier = Modifier.fillMaxWidth(), colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color.Transparent, unfocusedBorderColor = Color.Transparent, focusedContainerColor = colors.muted, unfocusedContainerColor = colors.muted, focusedTextColor = colors.text, unfocusedTextColor = colors.text, cursorColor = colors.accent, focusedPlaceholderColor = colors.secondaryText, unfocusedPlaceholderColor = colors.secondaryText, focusedLeadingIconColor = colors.secondaryText, unfocusedLeadingIconColor = colors.secondaryText), placeholder = { LocalizedText("节目、单集与创作者") }, leadingIcon = { LocalizedIcon(Icons.Rounded.Search, null) }, singleLine = true, shape = RoundedCornerShape(18.dp)) }
             if (tab == "排行榜" && detail == null) item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("节目", "单集", "订阅节目").forEach { label -> SoftTextButton(onClick = { section = label }, modifier = Modifier.background(if(section == label) colors.accentContainer else Color.Transparent,RoundedCornerShape(22.dp))) { LocalizedText(label,fontWeight = if(section == label) FontWeight.SemiBold else FontWeight.Normal) } }
             } }
@@ -554,12 +597,29 @@ private fun sessionToken(): String? = CookieManager.getInstance().getCookie("htt
                     if (item.type != "podcasts") SoftIconButton(onClick = { play(item, queueItems = if(detail != null) pageRows else emptyList()) }) { LocalizedIcon(Icons.Rounded.PlayCircle, "播放", tint = if(detail != null) ink else MaterialTheme.colorScheme.primary) }
                     if(item.type != "podcasts") Box {
                         var actions by remember(item.id) { mutableStateOf(false) }
-                        SoftIconButton(onClick = { actions = true }) { LocalizedIcon(Icons.Rounded.MoreVert, "单集操作", tint = ink) }
-                        if(actions) GlassMenu(listOf(
-                            "保存单集" to { update(item,true) }, "稍后播放" to { play(item,true) },
-                            (if(tab == "资料库" && section == "下载") "删除下载" else "下载") to { downloadItem(item) },
-                            "取消保存" to { update(item,false) }
-                        ), { actions = false })
+                        var actionsAnchor by remember(item.id) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+                        SoftIconButton(
+                            onClick = { actions = true },
+                            modifier = Modifier.onGloballyPositioned { actionsAnchor = it.boundsInWindow() }
+                        ) { LocalizedIcon(Icons.Rounded.MoreVert, "单集操作", tint = ink) }
+                        if (actions) {
+                            actionsAnchor?.let { anchor ->
+                                GlassMenu(
+                                    anchorBounds = anchor,
+                                    actions = listOf(
+                                        GlassMenuAction("保存单集", Icons.Rounded.BookmarkAdd) { update(item, true) },
+                                        GlassMenuAction("稍后播放", Icons.AutoMirrored.Rounded.PlaylistAdd) { play(item, true) },
+                                        GlassMenuAction(
+                                            if (tab == "资料库" && section == "下载") "删除下载" else "下载",
+                                            if (tab == "资料库" && section == "下载") Icons.Rounded.Delete else Icons.Rounded.Download,
+                                            dividerAfter = true
+                                        ) { downloadItem(item) },
+                                        GlassMenuAction("取消保存", Icons.Rounded.BookmarkRemove) { update(item, false) }
+                                    ),
+                                    onDismiss = { actions = false }
+                                )
+                            }
+                        }
                     }
                 }
                 if(tab == "资料库" && section == "下载") downloadEntries[item.id]?.let { entry -> LocalizedText(entry.status, color = colors.secondaryText, fontSize = 13.sp)
@@ -574,6 +634,52 @@ private fun sessionToken(): String? = CookieManager.getInstance().getCookie("htt
                 finally { loading = false }
             } }) { LocalizedText("加载更多") } }
         }
+        TopScrollEdgeEffect(
+            pageListState,
+            bg,
+            Modifier.align(Alignment.TopCenter).zIndex(1f)
+        )
+        if (searchRoot != null) {
+            GlassSearchField(
+                query = query,
+                onQueryChange = {
+                    query = it
+                    browseCategory = null
+                },
+                statusBarTop = statusBarTop,
+                compactProgress = searchMorph,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .zIndex(2f)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = statusBarTop + 24.dp, end = 22.dp)
+                .zIndex(2f)
+                .graphicsLayer { alpha = .86f + .14f * pageMotion.value }
+        ) {
+            MoreMenuButton(
+                onClick = { menu = true },
+                modifier = Modifier.onGloballyPositioned { menuAnchor = it.boundsInWindow() }
+            )
+        }
+        if (menu) {
+            menuAnchor?.let { anchor ->
+                GlassMenu(
+                    anchorBounds = anchor,
+                    actions = primaryMenuActions(
+                        onEditPins = { editor = "编辑置顶项" },
+                        onEditCategories = { editor = "编辑类别" },
+                        onSettings = { appSettings = true },
+                        onAccount = { auth = true }
+                    ),
+                    onDismiss = { menu = false }
+                )
+            }
+        }
+        }
         }
     }
     episodeInfo?.let { item -> EpisodeDetails(item, api, { episodeInfo = null }, { play(it, queueItems = if(detail != null) pageRows else emptyList()) }, { update(it,true) }, { play(it,true) }, { downloadItem(it) }, { ep, complete ->
@@ -583,39 +689,39 @@ private fun sessionToken(): String? = CookieManager.getInstance().getCookie("htt
         }
     }) }
     editor?.let { action -> LibraryEditor(libraryPreferences, action == "编辑置顶项", { editor = null }) { layoutRevision++; editor = null } }
-    if(appSettings) SoftDialog(onDismissRequest = { appSettings = false }, title = { LocalizedText("设置") }) { closeWith -> Column {
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).glassTap {
-            closeWith {
+    AnimatedVisibility(
+        appSettings,
+        enter = fadeIn(tween(220)) + slideInVertically(tween(300, easing = MotionTokens.enter)) { it / 18 },
+        exit = fadeOut(tween(170)) + slideOutVertically(tween(240, easing = MotionTokens.exit)) { it / 20 }
+    ) {
+        SettingsScreen(
+            themeSelection = themeSelection,
+            onThemeSelection = onThemeSelection,
+            region = api.storefront,
+            signedIn = signedIn,
+            preferences = libraryPreferences,
+            player = player,
+            autoCheckUpdatesEnabled = autoCheckUpdates,
+            onAutoCheckUpdatesChanged = {
+                autoCheckUpdates = it
+                appUpdater.autoCheckUpdatesEnabled = it
+            },
+            onDismiss = { appSettings = false },
+            onManageDownloads = {
                 appSettings = false
-                themeSettings = true
+                tab = "资料库"
+                section = "下载"
+            },
+            onManageAccount = {
+                appSettings = false
+                auth = true
+            },
+            onCheckUpdate = {
+                updateGlassState = null
+                updateDialog = true
             }
-        }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            LocalizedText("主题", Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-            LocalizedText(
-                themeSummary(themeSelection),
-                Modifier.weight(1f).padding(start = 8.dp),
-                color = colors.secondaryText,
-                fontSize = 14.sp,
-                textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                maxLines = 2
-            )
-            LocalizedIcon(Icons.Rounded.ChevronRight, null, tint = colors.secondaryText)
-        }
-        LocalizedText("账户地区：${api.storefront.uppercase()}")
-        var wifiOnly by remember { mutableStateOf(libraryPreferences.prefs.getBoolean("wifiOnly",true)) }
-        Row(verticalAlignment = Alignment.CenterVertically) { LocalizedText("仅 Wi-Fi 下载", Modifier.weight(1f)); Switch(wifiOnly, { wifiOnly = it; libraryPreferences.prefs.edit { putBoolean("wifiOnly",it) } }) }
-        LocalizedText("默认播放速度")
-        Row { listOf(1f,1.25f,1.5f,2f).forEach { speed -> SoftTextButton(onClick = { libraryPreferences.prefs.edit { putFloat("speed",speed) }; player?.setPlaybackSpeed(speed) }) { LocalizedText("${speed}×") } } }
-
-        LocalizedText("下载保存在本机；置顶与类别设置在本机保存。")
-        SoftTextButton(onClick = { closeWith { appSettings = false; tab = "资料库"; section = "下载" } }) { LocalizedText("管理下载") }
-        SoftTextButton(onClick = { closeWith { appSettings = false; auth = true } }) { LocalizedText("管理账户") }
-    } }
-    if (themeSettings) ThemeSettingsDialog(
-        selection = themeSelection,
-        onSelection = onThemeSelection,
-        onDismiss = { themeSettings = false }
-    )
+        )
+    }
     AnimatedVisibility(auth,enter = fadeIn(tween(180)) + slideInVertically(tween(260,easing = MotionTokens.enter)) { it/12 },exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { it/12 }) { AccountScreen(signedIn,api.storefront,api,::sessionToken, { auth = false }, { signedIn = true; auth = false; refresh++ }, {
         CookieManager.getInstance().removeAllCookies {
             CookieManager.getInstance().flush()
@@ -644,8 +750,114 @@ private fun sessionToken(): String? = CookieManager.getInstance().getCookie("htt
             if (entries.isEmpty()) item { LocalizedText("尚无待播单集") }
         }
     }
+    if (updateDialog) {
+        UpdateDialog(
+            appUpdater,
+            glassState = updateGlassState,
+            onDismiss = {
+                updateDialog = false
+                updateGlassState = null
+            }
+        )
+    }
     }
 }
+
+@Composable
+private fun GlassSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    statusBarTop: androidx.compose.ui.unit.Dp,
+    compactProgress: Float,
+    modifier: Modifier = Modifier
+) {
+    val colors = CastflowTokens.colors
+    val progress = compactProgress.coerceIn(0f, 1f)
+    val fieldHeight = lerp(56.dp, 40.dp, progress)
+    val fieldTop = lerp(statusBarTop + 92.dp, statusBarTop + 28.dp, progress)
+    val fieldEnd = lerp(22.dp, 82.dp, progress)
+    val cornerRadius = lerp(18.dp, 20.dp, progress)
+    Box(
+        modifier
+            .fillMaxWidth()
+            .padding(start = 22.dp, top = fieldTop, end = fieldEnd)
+    ) {
+        Glass(
+            Modifier.fillMaxWidth().height(fieldHeight),
+            shape = RoundedCornerShape(cornerRadius),
+            variant = GlassVariant.Control
+        ) {
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                modifier = Modifier.fillMaxSize(),
+                singleLine = true,
+                textStyle = TextStyle(color = colors.text, fontSize = 16.sp, lineHeight = 20.sp),
+                cursorBrush = SolidColor(colors.accent),
+                decorationBox = { innerTextField ->
+                    Row(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        LocalizedIcon(
+                            Icons.Rounded.Search,
+                            null,
+                            Modifier.size(22.dp),
+                            tint = colors.text.copy(alpha = .82f)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                            if (query.isEmpty()) {
+                                LocalizedText(
+                                    "节目、单集与创作者",
+                                    color = colors.text.copy(alpha = .74f),
+                                    fontSize = 16.sp,
+                                    lineHeight = 20.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            innerTextField()
+                        }
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun PageHeader(
+    title: String,
+    showBack: Boolean,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .padding(top = 24.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (showBack) {
+            SoftIconButton(onClick = onBack) {
+                LocalizedIcon(Icons.AutoMirrored.Rounded.ArrowBack, "返回")
+            }
+        }
+        LocalizedText(
+            title,
+            Modifier.weight(1f),
+            fontSize = 32.sp,
+            fontWeight = FontWeight.Bold,
+            lineHeight = 32.sp,
+            maxLines = 2
+        )
+        Spacer(Modifier.size(48.dp))
+    }
+}
+
 @Composable private fun ThemeWipeOverlay(
     incomingColor: Color,
     accentColor: Color,
@@ -713,99 +925,7 @@ private fun sessionToken(): String? = CookieManager.getInstance().getCookie("htt
         )
     }
 }
-@Composable private fun themeSummary(selection: ThemeSelection): String {
-    val darkStyle = localizedString(
-        if (selection.darkTheme == DarkTheme.OledBlack) "OLED 纯黑" else "深灰色"
-    )
-    return when (selection.mode) {
-        ThemeMode.FollowSystem -> "${localizedString("跟随系统")} · $darkStyle"
-        ThemeMode.Light -> localizedString("浅色")
-        ThemeMode.Dark -> "${localizedString("深色")} · $darkStyle"
-    }
-}
-
-@Composable private fun ThemeSettingsDialog(
-    selection: ThemeSelection,
-    onSelection: (ThemeSelection) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val colors = CastflowTokens.colors
-    SoftDialog(onDismissRequest = onDismiss, title = { LocalizedText("主题") }) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            ThemeChoice(
-                title = "跟随系统",
-                subtitle = "使用设备的外观设置",
-                selected = selection.mode == ThemeMode.FollowSystem,
-                onClick = { onSelection(selection.copy(mode = ThemeMode.FollowSystem)) }
-            )
-            ThemeChoice(
-                title = "浅色",
-                subtitle = "保持当前明亮界面",
-                selected = selection.mode == ThemeMode.Light,
-                onClick = { onSelection(selection.copy(mode = ThemeMode.Light)) }
-            )
-            ThemeChoice(
-                title = "深色",
-                subtitle = "手动使用深色界面",
-                selected = selection.mode == ThemeMode.Dark,
-                onClick = { onSelection(selection.copy(mode = ThemeMode.Dark)) }
-            )
-            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = colors.divider)
-            LocalizedText("深色外观", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            ThemeChoice(
-                title = "深灰色",
-                subtitle = "柔和的深灰色背景",
-                selected = selection.darkTheme == DarkTheme.DarkGray,
-                onClick = { onSelection(selection.copy(darkTheme = DarkTheme.DarkGray)) }
-            )
-            ThemeChoice(
-                title = "OLED 纯黑",
-                subtitle = "纯黑背景，适合 OLED 屏幕",
-                selected = selection.darkTheme == DarkTheme.OledBlack,
-                onClick = { onSelection(selection.copy(darkTheme = DarkTheme.OledBlack)) }
-            )
-        }
-    }
-}
-
-@Composable private fun ThemeChoice(
-    title: String,
-    subtitle: String,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    val colors = CastflowTokens.colors
-    Row(
-        Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (selected) colors.choiceSelected else Color.Transparent)
-            .border(
-                1.dp,
-                if (selected) colors.choiceBorder else Color.Transparent,
-                RoundedCornerShape(16.dp)
-            )
-            .glassTap(onClick)
-            .padding(horizontal = 8.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        RadioButton(selected = selected, onClick = null)
-        Column(Modifier.weight(1f).padding(start = 4.dp)) {
-            LocalizedText(title, fontSize = 16.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
-            LocalizedText(subtitle, color = colors.secondaryText, fontSize = 13.sp)
-        }
-    }
-}
-
 @Composable private fun Artwork(item: PodcastItem, size: Int) {
     val colors = CastflowTokens.colors
     AsyncImage(item.artwork, item.title, Modifier.size(size.dp).clip(RoundedCornerShape(14.dp)).background(colors.placeholder))
-}
-@OptIn(ExperimentalHazeApi::class)
-@Composable internal fun Glass(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val colors = CastflowTokens.colors
-    val style = HazeDefaults.style(backgroundColor = colors.glassBackground, tint = HazeTint(colors.glassTint), blurRadius = 25.dp, noiseFactor = 0f)
-    val spotShadow = if (colors.isDark) Color.Black.copy(alpha = .65f) else Color.Black.copy(alpha = .10f)
-    Box(modifier.shadow(8.dp,RoundedCornerShape(32.dp),clip = false,ambientColor = colors.shadow,spotColor = spotShadow).clip(RoundedCornerShape(32.dp)).hazeEffect(LocalGlassState.current, style) { inputScale = HazeInputScale.Fixed(.8f) }.background(colors.glassOverlay).then(Modifier), contentAlignment = Alignment.Center) {
-        Surface(color = Color.Transparent, shape = RoundedCornerShape(32.dp), border = androidx.compose.foundation.BorderStroke(1.dp, colors.glassBorder)) { content() }
-    }
 }

@@ -11,9 +11,18 @@ object MotionTokens {
     fun playerEnter() = tween<Float>(460,easing = enter)
     fun playerExit() = tween<Float>(620, easing = FastOutSlowInEasing)
     fun recover() = tween<Float>(270,easing = FastOutSlowInEasing)
-    fun press() = tween<Float>(160,easing = FastOutSlowInEasing)
+    fun dockMorph() = spring<Float>(dampingRatio = 1f, stiffness = 340f)
+    fun <T> press() = tween<T>(160,easing = FastOutSlowInEasing)
+    fun glow() = tween<Float>(180,easing = FastOutSlowInEasing)
     const val pressedScale = .97f
 }
+
+internal fun searchFieldCollapsed(
+    firstVisibleItemIndex: Int,
+    firstVisibleItemOffset: Int,
+    titleHeightPx: Float
+): Boolean = firstVisibleItemIndex > 0 ||
+    (titleHeightPx > 0f && firstVisibleItemOffset >= titleHeightPx)
 
 internal data class NavigationMotionKey(
     val tab: String,

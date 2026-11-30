@@ -20,7 +20,15 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.launch
 
-@Composable fun AccountScreen(signedIn: Boolean, region: String, api: Api, getToken: () -> String?, onClose: () -> Unit, onSignedIn: () -> Unit, onSignOut: () -> Unit) {
+@Composable fun AccountScreen(
+    signedIn: Boolean,
+    region: String,
+    api: Api,
+    getToken: () -> String?,
+    onClose: () -> Unit,
+    onSignedIn: () -> Unit,
+    onSignOut: () -> Unit
+) {
     var web by remember { mutableStateOf(false) }
     var progress by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -37,7 +45,12 @@ import kotlinx.coroutines.launch
         } else {
             listOf(Color(0xFFE7F1FA), Color(0xFFF5F4FA), colors.background)
         }
-        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(background)).hazeSource(glass))
+        Box(
+            Modifier
+                .fillMaxSize()
+                .hazeSource(glass)
+                .background(androidx.compose.ui.graphics.Brush.verticalGradient(background))
+        )
         Column(Modifier.fillMaxSize().systemBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),verticalAlignment = Alignment.CenterVertically) {
                 SoftIconButton(onClick = { if(web) web = false else onClose() }) { LocalizedIcon(Icons.AutoMirrored.Rounded.ArrowBack,"返回") }
