@@ -14,4 +14,21 @@ class PlayerGesturePolicyTest {
         assertFalse(PlayerGesturePolicy.dismiss(Float.NaN,2000f,500f))
         assertFalse(PlayerGesturePolicy.dismiss(100f,0f,2000f))
     }
+    @Test fun dragMapsOneToOneUntilItReachesTheMiniGeometry() {
+        assertEquals(.8f, PlayerGesturePolicy.progressForDrag(1f, 500f, 2500f), .0001f)
+        assertEquals(.2f, PlayerGesturePolicy.progressForDrag(.6f, 1000f, 2500f), .0001f)
+        assertTrue(PlayerGesturePolicy.progressForDrag(1f, -100f, 2500f) > 1f)
+        assertTrue(PlayerGesturePolicy.progressForDrag(.1f, 1000f, 2500f) < 0f)
+    }
+    @Test fun releaseUsesDistanceOrInheritedDownwardVelocity() {
+        assertTrue(PlayerGesturePolicy.releaseToCollapsed(.8f, 0f))
+        assertFalse(PlayerGesturePolicy.releaseToCollapsed(.9f, -.2f))
+        assertTrue(PlayerGesturePolicy.releaseToCollapsed(.9f, -.8f))
+        assertFalse(PlayerGesturePolicy.releaseToCollapsed(.97f, -2f))
+    }
+    @Test fun verticalVelocityIsConvertedToProgressVelocity() {
+        assertEquals(-.6f, PlayerGesturePolicy.progressVelocity(1500f, 2500f), .0001f)
+        assertEquals(0f, PlayerGesturePolicy.progressVelocity(1500f, 0f), .0001f)
+        assertTrue(PlayerGesturePolicy.backProgress(1f) < .3f)
+    }
 }

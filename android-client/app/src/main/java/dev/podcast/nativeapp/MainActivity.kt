@@ -5,6 +5,7 @@ import androidx.core.content.edit
 
 import android.content.ComponentName
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.Player
 import android.os.Bundle
@@ -14,6 +15,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.viewModels
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -68,6 +70,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private val castflowViewModel: CastflowViewModel by viewModels()
     private var playerRequest by mutableIntStateOf(0)
     private var shortcutRequest by mutableIntStateOf(0)
     private var shortcutDestination by mutableStateOf<ShortcutDestination?>(null)
@@ -85,7 +88,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        acceptIntent(intent)
+        if (savedInstanceState == null) acceptIntent(intent)
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT), navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT))
         AppUpdater.get(applicationContext).initializeOnColdStart()
         setContent {
@@ -105,6 +108,7 @@ class MainActivity : ComponentActivity() {
                 Box(Modifier.fillMaxSize()) {
                     CompositionLocalProvider(LocalGlassState provides remember { HazeState() }) {
                         PodcastApp(
+                            viewModel = castflowViewModel,
                             playerRequest,
                             shortcutDestination,
                             shortcutRequest,
@@ -146,27 +150,20 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-}
-data class CachedPage(val rows: List<PodcastItem>, val shelves: List<EditorialSection>, val categories: List<BrowseCategory>, val warning: String, val cursors: List<String>, val time: Long = android.os.SystemClock.elapsedRealtime())
-private object PageMemory {
-    private var accountDigest: ByteArray? = null
-    val positions = mutableMapOf<String,Pair<Int,Int>>()
-    val pages = object : LinkedHashMap<String,CachedPage>(24,.75f,true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String,CachedPage>?) = size > 24
-    }
-    fun validate(token: String?): Boolean {
-        val digest = token?.let { java.security.MessageDigest.getInstance("SHA-256").digest(it.toByteArray()) }
-        if (accountDigest.contentEquals(digest)) return false
-        pages.clear()
-        positions.clear()
-        accountDigest = digest
-        return true
-    }
-}
-private fun sessionToken(): String? = CookieManager.getInstance().getCookie("https://podcasts.apple.com")?.split(';')?.map { it.trim() }?.firstOrNull { it.startsWith("media-user-token=") }?.substringAfter('=')
 
+    override fun onStart() {
+        super.onStart()
+        castflowViewModel.setForeground(true)
+    }
+
+    override fun onStop() {
+        castflowViewModel.setForeground(false)
+        super.onStop()
+    }
+}
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun PodcastApp(
+    viewModel: CastflowViewModel,
     playerRequest: Int = 0,
     shortcutDestination: ShortcutDestination? = null,
     shortcutRequest: Int = 0,
@@ -177,61 +174,77 @@ private fun sessionToken(): String? = CookieManager.getInstance().getCookie("htt
     val context = LocalContext.current
     val colors = CastflowTokens.colors
     val scope = rememberCoroutineScope()
-    val api = remember { Api(::sessionToken) }
+    val uiState by viewModel.state.collectAsStateWithLifecycle()
+    val api = viewModel.api
     val appUpdater = remember { AppUpdater.get(context.applicationContext) }
     var compact by remember { mutableStateOf(false) }
     val gestureThreshold = with(LocalDensity.current) { 18.dp.toPx() }
-    val downloads = remember { Downloads(context.applicationContext) }
-    val progress = remember { ProgressStore(context.applicationContext) }
-    var signedIn by remember { mutableStateOf(sessionToken() != null) }
-    var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(shortcutDestination?.tab ?: "主页") }
-    var section by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(shortcutDestination?.section ?: "概览") }
-    val libraryPreferences = remember { LibraryPreferences(context) }
+    val progress = viewModel.progress
+    val libraryPreferences = viewModel.libraryPreferences
+    val signedIn = uiState.signedIn
+    val tab = uiState.tab
+    val section = uiState.section
     var autoCheckUpdates by remember {
         mutableStateOf(appUpdater.autoCheckUpdatesEnabled)
     }
     var layoutRevision by remember { mutableIntStateOf(0) }
+    val libraryRevision by viewModel.libraryRevision.collectAsStateWithLifecycle()
+    val effectiveLayoutRevision = layoutRevision + libraryRevision
     var menu by remember { mutableStateOf(false) }
     var menuAnchor by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     var editor by remember { mutableStateOf<String?>(null) }
     var appSettings by remember { mutableStateOf(false) }
     var updateDialog by remember { mutableStateOf(false) }
     var updateGlassState by remember { mutableStateOf<HazeState?>(null) }
-    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
-    var detail by remember { mutableStateOf<PodcastItem?>(null) }
+    val query = uiState.query
+    val detail = uiState.detail
     var episodeInfo by remember { mutableStateOf<PodcastItem?>(null) }
-    var rows by remember { mutableStateOf(emptyList<PodcastItem>()) }
-    var shelves by remember { mutableStateOf(emptyList<EditorialSection>()) }
-    var categories by remember { mutableStateOf(emptyList<BrowseCategory>()) }
-    var browseCategory by remember { mutableStateOf<BrowseCategory?>(null) }
-    var homeWarning by remember { mutableStateOf("") }
-    var loading by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val rows = uiState.rows
+    val shelves = uiState.shelves
+    val categories = uiState.categories
+    val browseCategory = uiState.browseCategory
+    val homeWarning = uiState.homeWarning
+    val loading = uiState.loading
+    val error = uiState.error
     var auth by remember { mutableStateOf(false) }
     var miniPlayerBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var miniPlayerCoverBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    val playerExpandProgress = remember { mutableFloatStateOf(0f) }
     var fullPlayer by remember { mutableStateOf(false) }
-    LaunchedEffect(playerRequest) { if(playerRequest > 0) fullPlayer = true }
+    LaunchedEffect(fullPlayer) {
+        val activity = context as? android.app.Activity ?: return@LaunchedEffect
+        val attributes = activity.window.attributes
+        attributes.preferredRefreshRate = if (fullPlayer) 120f else 0f
+        activity.window.attributes = attributes
+    }
+    LaunchedEffect(playerRequest) {
+        if (playerRequest > 0 && !fullPlayer) {
+            playerExpandProgress.floatValue = 0f
+            fullPlayer = true
+        }
+    }
+    LaunchedEffect(detail?.id) { compact = detail != null }
     LaunchedEffect(shortcutRequest) {
         if(shortcutRequest > 0) shortcutDestination?.let { destination ->
             auth = false
+            playerExpandProgress.floatValue = 0f
             fullPlayer = false
-            detail = null
             episodeInfo = null
-            browseCategory = null
-            query = ""
-            tab = destination.tab
-            section = destination.section
+            viewModel.applyShortcut(destination)
         }
     }
-    var playerCoversBars by remember { mutableStateOf(false) }
+    val playerCoversBars = remember { mutableStateOf(false) }
     var queue by remember { mutableStateOf(false) }
     var queueRefresh by remember { mutableIntStateOf(0) }
     var current by remember { mutableStateOf<PodcastItem?>(null) }
     var player by remember { mutableStateOf<MediaController?>(null) }
     val snackbar = remember { SnackbarHostState() }
     suspend fun SnackbarHostState.showLocalizedSnackbar(message: String) = showSnackbar(uiText(message,context))
+    LaunchedEffect(viewModel) {
+        viewModel.messages.collect { message -> snackbar.showLocalizedSnackbar(message) }
+    }
     var pendingPlayback by remember { mutableStateOf<PodcastItem?>(null) }
-    var playbackRequest by remember { mutableIntStateOf(0) }
+    val playbackRequest by viewModel.playbackRequest.collectAsStateWithLifecycle()
     var playing by remember { mutableStateOf(false) }
     var buffering by remember { mutableStateOf(false) }
     fun syncController(p: Player?) {
@@ -262,54 +275,29 @@ private fun sessionToken(): String? = CookieManager.getInstance().getCookie("htt
         onDispose { controller?.removeListener(listener) }
     }
     val playbackLoading = pendingPlayback != null || buffering
-    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    var downloadEntries by remember { mutableStateOf(emptyMap<String, Downloads.Entry>()) }
-    var refresh by remember { mutableIntStateOf(0) }
-    var hasMore by remember { mutableStateOf(false) }
-    BackHandler(enabled = (browseCategory != null || detail != null || tab == "排行榜" || (tab == "资料库" && section != "概览")) && !auth && !fullPlayer) { if(detail != null) detail = null else if(browseCategory != null) browseCategory = null else if(tab == "排行榜") { tab = "新发现"; section = "概览" } else section = "概览" }
+    BackHandler(enabled = (browseCategory != null || detail != null || tab == "排行榜" || (tab == "资料库" && section != "概览")) && !auth && !fullPlayer) { viewModel.back() }
     val detailColors = rememberArtworkColors(detail?.artwork ?: "")
     val usesArtworkPage = detail != null && !colors.isDark
     val bg by animateColorAsState(if (usesArtworkPage) detailColors.background else colors.background, label = "coverBackground")
     val ink = if (usesArtworkPage) detailColors.foreground else colors.text
     val secondaryInk = if (usesArtworkPage) detailColors.secondary else colors.secondaryText
     val pageMotionKey = NavigationMotionKey(tab, section, browseCategory?.id, detail?.id)
-    var loadedPage by remember { mutableStateOf("") }
     val pageRootKey = "${contentLanguage()}/$tab/$section/${detail?.id}/${browseCategory?.id}"
     val pageKey = "$pageRootKey/$query"
     val searchRoot = if (tab == "搜索" && detail == null && browseCategory == null) pageRootKey else null
-    val loadedContentMatches = canReusePageContent(loadedPage, pageKey, searchRoot)
-    val cachedForDisplay = remember(pageKey) { PageMemory.pages[pageKey] }
-    val pageContentReady = loadedContentMatches || cachedForDisplay != null
-    val pageRows = when {
-        loadedPage == pageKey -> rows
-        cachedForDisplay != null -> cachedForDisplay.rows
-        loadedContentMatches -> rows
-        else -> emptyList()
-    }
-    val pageShelves = when {
-        loadedPage == pageKey -> shelves
-        cachedForDisplay != null -> cachedForDisplay.shelves
-        loadedContentMatches -> shelves
-        else -> emptyList()
-    }
-    val pageCategories = when {
-        loadedPage == pageKey -> categories
-        cachedForDisplay != null -> cachedForDisplay.categories
-        loadedContentMatches -> categories
-        else -> emptyList()
-    }
-    val pageHomeWarning = when {
-        loadedPage == pageKey -> homeWarning
-        cachedForDisplay != null -> cachedForDisplay.warning
-        loadedContentMatches -> homeWarning
-        else -> ""
-    }
-    val pageHasMore = if (loadedPage == pageKey) hasMore else cachedForDisplay?.cursors?.isNotEmpty() == true
-    val pageLoading = !pageContentReady || (loadedPage == pageKey && loading)
-    val pageError = if (loadedPage == pageKey) error else null
+    val pageRows = rows
+    val pageShelves = shelves
+    val pageCategories = categories
+    val pageHomeWarning = homeWarning
+    val pageHasMore = uiState.hasMore
+    val pageLoading = loading
+    val pageError = error
     val pageEntranceOffset = with(LocalDensity.current) {
         if (detail != null || browseCategory != null) 6.dp.toPx() else 0f
     }
+    val dockLift = dockBottomLift()
+    val dockCurrent = pendingPlayback ?: current
+    val dockReservedHeight = (if (dockCurrent != null) 107.dp else 56.dp) + dockLift
     DisposableEffect(Unit) {
         val future = MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java))).buildAsync()
         var disposed = false
@@ -322,91 +310,8 @@ private fun sessionToken(): String? = CookieManager.getInstance().getCookie("htt
         }, context.mainExecutor)
         onDispose { disposed = true; MediaController.releaseFuture(future) }
     }
-    var handledRefresh by remember { mutableIntStateOf(-1) }
-    suspend fun load() {
-        val force = handledRefresh != refresh
-        handledRefresh = refresh
-        error = null
-        val cacheAccount = sessionToken()
-        if(PageMemory.validate(cacheAccount)) loadedPage = ""
-        if (tab == "资料库" && section == "下载" && detail == null && browseCategory == null) {
-            if (loadedPage != pageKey) {
-                rows = emptyList()
-                compact = false
-                loadedPage = pageKey
-            }
-            shelves = emptyList()
-            categories = emptyList()
-            hasMore = false
-            api.clearPagination()
-            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                try {
-                    do {
-                        val entries = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { downloads.entries() }
-                        downloadEntries = entries.associateBy { it.item.id }
-                        rows = entries.map { it.item }
-                        loading = false
-                        if (entries.none { it.active }) break
-                        delay(3000)
-                    } while (true)
-                } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                    error = "加载失败，请重试"
-                    loading = false
-                }
-            }
-            return
-        }
-        val cached = PageMemory.pages[pageKey] ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { PageDiskCache(context).read(cacheAccount,pageKey) }?.also { PageMemory.pages[pageKey] = it }
-        if(loadedPage != pageKey) {
-            compact = detail != null
-            rows = cached?.rows ?: emptyList(); shelves = cached?.shelves ?: emptyList()
-            categories = cached?.categories ?: emptyList(); homeWarning = cached?.warning ?: ""
-            loadedPage = pageKey
-        }
-        loading = cached == null && rows.isEmpty()
-        if(cached != null && !force && android.os.SystemClock.elapsedRealtime()-cached.time < 60_000L) {
-            api.restorePagination(cached.cursors); hasMore = api.next != null; loading = false; return
-        }
-        hasMore = false; api.clearPagination()
-        try {
-            if (signedIn) api.accountRegion()
-            rows = when {
-                detail != null -> api.episodes(detail!!.id)
-                browseCategory != null -> api.category(browseCategory!!)
-                tab == "主页" -> { shelves = api.home(signedIn); homeWarning = api.homeFailures.joinToString("、"); emptyList() }
-                tab == "搜索" && query.isBlank() -> { categories = api.categories(); emptyList() }
-                tab == "搜索" -> api.search(query)
-                tab == "资料库" && signedIn -> api.library(when (section) { "已保存" -> "library/podcast-episodes"; "最新单集" -> "library/latest-episodes"; "最近播放" -> "recent/played/podcast-episodes"; else -> "library/podcasts" })
-                tab == "资料库" -> emptyList()
-                tab == "排行榜" -> api.charts(section == "单集", section == "订阅节目")
-                tab == "新发现" -> { shelves = api.discovery(); emptyList() }
-                else -> api.charts()
-            }
-            if (detail != null || browseCategory != null || (tab != "新发现" && tab != "主页")) {
-                shelves = emptyList()
-            }
-            hasMore = api.next != null
-            if(cached != null) {
-                if (tab != "排行榜") rows = updatedFirst(rows,cached.rows) { it.type+":"+it.id to it }
-                if (tab != "新发现") shelves = updatedFirst(shelves,cached.shelves) { it.title to it.items }
-                categories = updatedFirst(categories,cached.categories) { it.id to it }
-            }
-            val snapshot = CachedPage(rows,shelves,categories,homeWarning,api.paginationSnapshot())
-            PageMemory.pages[pageKey] = snapshot
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { PageDiskCache(context).write(cacheAccount,pageKey,snapshot) }
-        } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; error = e.message ?: "加载失败，请重试" }
-        finally { loading = false }
-    }
-    var paginationJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    LaunchedEffect(tab, section, detail, browseCategory, query, signedIn, refresh) {
-        paginationJob?.cancel()
-        hasMore = false
-        if (tab == "搜索" && query.isNotBlank() && detail == null) delay(350)
-        load()
-    }
     fun play(item: PodcastItem, enqueue: Boolean = false, queueItems: List<PodcastItem> = emptyList()) {
-        val request = if(enqueue) playbackRequest else ++playbackRequest
+        val request = if(enqueue) playbackRequest else viewModel.newPlaybackRequest()
         if(!enqueue) pendingPlayback = item
         scope.launch {
         try {
@@ -421,7 +326,7 @@ private fun sessionToken(): String? = CookieManager.getInstance().getCookie("htt
             if(request != playbackRequest) return@launch
             current = ep
             val contextualQueue = if(queueItems.none { it.id == ep.id } && ep.showId.isNotBlank()) {
-                try { api.episodes(ep.showId) }
+                try { api.episodes(ep.showId).items }
                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (_: Exception) { emptyList() }
             } else queueItems
@@ -437,30 +342,44 @@ private fun sessionToken(): String? = CookieManager.getInstance().getCookie("htt
         } finally { if(!enqueue && request == playbackRequest) pendingPlayback = null }
     } }
     fun update(item: PodcastItem, add: Boolean) { if (!signedIn) { auth = true; return }; scope.launch {
-        try { api.update(item, add); snackbar.showLocalizedSnackbar(if (add) "已提交，正在更新资料库" else "已移除"); refresh++ }
+        try { api.update(item, add); snackbar.showLocalizedSnackbar(if (add) "已提交，正在更新资料库" else "已移除"); viewModel.refresh() }
         catch (e: Exception) { snackbar.showLocalizedSnackbar(e.message ?: "操作失败") }
     } }
-    fun downloadItem(item: PodcastItem) { scope.launch {
-        try { if(tab == "资料库" && section == "下载") { downloads.remove(item.id); refresh++ }
-        else { val ep = if(item.audio.isBlank()) api.episode(item.id) else item; snackbar.showLocalizedSnackbar(if(downloads.enqueue(ep)) "已开始下载" else "已有下载记录") } }
-        catch(e: Exception) { snackbar.showLocalizedSnackbar(e.message ?: "下载失败") }
-    } }
     val effectiveDarkForSystemBars = systemBarDarkOverride ?: colors.isDark
-    val lightStatusIcons = !effectiveDarkForSystemBars && (auth || (!playerCoversBars && bg.luminance() > .179f))
-    val lightNavigationIcons = !effectiveDarkForSystemBars && (auth || !fullPlayer)
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    SideEffect {
-        val activity = context as? android.app.Activity
-        activity?.let { androidx.core.view.WindowCompat.getInsetsController(it.window,it.window.decorView).apply { isAppearanceLightStatusBars = lightStatusIcons; isAppearanceLightNavigationBars = lightNavigationIcons } }
+    CastflowSystemBars(
+        effectiveDark = effectiveDarkForSystemBars,
+        auth = auth,
+        fullPlayer = fullPlayer,
+        background = bg,
+        playerCoversBars = playerCoversBars
+    )
+    fun closeFullPlayer(after: () -> Unit = {}) {
+        scope.launch {
+            animatePlayerProgress(
+                state = playerExpandProgress,
+                target = 0f,
+                animationSpec = MotionTokens.playerCollapse()
+            )
+            fullPlayer = false
+            after()
+        }
     }
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().background(bg)) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                val p = playerExpandProgress.floatValue.coerceIn(0f, 1f)
+                val scale = 1f - .06f * playerDepthProgress(p)
+                scaleX = scale
+                scaleY = scale
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
+            }
+    ) {
     Scaffold(snackbarHost = { SnackbarHost(snackbar) }, containerColor = bg, contentColor = ink, contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            BottomDock(compact, tab, pendingPlayback ?: current, playing, playbackLoading,
-                onTab = { tab = it; detail = null; browseCategory = null; section = "概览" },
-                onExpand = { compact = false }, onPlayer = { fullPlayer = true },
-                onToggle = { player?.run { if(playWhenReady) pause() else { if(playbackState == androidx.media3.common.Player.STATE_IDLE) prepare(); play() } } },
-                onNext = { player?.seekToNextMediaItem() }, onPlayerBounds = { miniPlayerBounds = it })
+            Spacer(Modifier.height(dockReservedHeight))
         }) { padding ->
         key(pageMotionKey) {
         val pageMotion = remember { androidx.compose.animation.core.Animatable(0f) }
@@ -514,15 +433,7 @@ private fun sessionToken(): String? = CookieManager.getInstance().getCookie("htt
                 PageHeader(
                     title = if (detail != null) "" else browseCategory?.title ?: tab,
                     showBack = browseCategory != null || detail != null || tab == "排行榜" || (tab == "资料库" && section != "概览"),
-                    onBack = {
-                        if (detail != null) detail = null
-                        else if (browseCategory != null) browseCategory = null
-                        else if (tab == "资料库") section = "概览"
-                        else {
-                            tab = "新发现"
-                            section = "概览"
-                        }
-                    },
+                    onBack = viewModel::back,
                     modifier = Modifier
                         .graphicsLayer { alpha = .86f + .14f * pageMotion.value }
                         .onGloballyPositioned {
@@ -538,7 +449,7 @@ private fun sessionToken(): String? = CookieManager.getInstance().getCookie("htt
                 androidx.compose.material3.Text(show.title, fontSize = 26.sp, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 androidx.compose.material3.Text(show.author, fontSize = 20.sp, color = secondaryInk)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SoftIconButton(onClick = { libraryPreferences.togglePin(show); layoutRevision++ }) { LocalizedIcon(if(libraryPreferences.pins().any { it.id == show.id }) Icons.Rounded.PushPin else Icons.Rounded.Add, "置顶") }
+                    SoftIconButton(onClick = { viewModel.togglePin(show) }) { LocalizedIcon(if(libraryPreferences.pins().any { it.id == show.id }) Icons.Rounded.PushPin else Icons.Rounded.Add, "置顶") }
                     SoftFilledButton(onClick = { pageRows.firstOrNull()?.let { play(it, queueItems = pageRows) } }, enabled = pageRows.isNotEmpty() && pageRows.first().type == "podcast-episodes", modifier = Modifier.weight(1f).height(52.dp), colors = ButtonDefaults.buttonColors(containerColor = ink, contentColor = bg)) { LocalizedIcon(Icons.Rounded.PlayArrow, null); LocalizedText("播放最新单集", fontSize = 17.sp) }
                     SoftIconButton(onClick = { update(show, true) }) { LocalizedIcon(Icons.Rounded.AddCircleOutline, "关注节目") }
                 }
@@ -548,12 +459,12 @@ private fun sessionToken(): String? = CookieManager.getInstance().getCookie("htt
                 LocalizedText("单集", Modifier.align(Alignment.Start), fontSize = 24.sp, fontWeight = FontWeight.Bold)
             } }
             if (tab == "排行榜" && detail == null) item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("节目", "单集", "订阅节目").forEach { label -> SoftTextButton(onClick = { section = label }, modifier = Modifier.background(if(section == label) colors.accentContainer else Color.Transparent,RoundedCornerShape(22.dp))) { LocalizedText(label,fontWeight = if(section == label) FontWeight.SemiBold else FontWeight.Normal) } }
+                listOf("节目", "单集", "订阅节目").forEach { label -> SoftTextButton(onClick = { viewModel.selectSection(label) }, modifier = Modifier.background(if(section == label) colors.accentContainer else Color.Transparent,RoundedCornerShape(22.dp))) { LocalizedText(label,fontWeight = if(section == label) FontWeight.SemiBold else FontWeight.Normal) } }
             } }
-            if(tab == "主页" && detail == null && pageHomeWarning.isNotBlank()) item { LocalizedText("暂未载入：$pageHomeWarning",color = colors.secondaryText,fontSize = 13.sp); SoftTextButton(onClick = { refresh++ }) { LocalizedText("重试") } }
+            if(tab == "主页" && detail == null && pageHomeWarning.isNotBlank()) item { LocalizedText("暂未载入：$pageHomeWarning",color = colors.secondaryText,fontSize = 13.sp); SoftTextButton(onClick = viewModel::refresh) { LocalizedText("重试") } }
             if (tab == "新发现" && detail == null && pageShelves.isEmpty()) item { LocalizedText("编辑精选", fontSize = 22.sp, fontWeight = FontWeight.Bold) }
             if (pageLoading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            pageError?.let { message -> item { LocalizedText(message, color = MaterialTheme.colorScheme.error); SoftTextButton(onClick = { refresh++ }) { LocalizedText("重试") } } }
+            pageError?.let { message -> item { LocalizedText(message, color = MaterialTheme.colorScheme.error); SoftTextButton(onClick = viewModel::refresh) { LocalizedText("重试") } } }
             if (!pageLoading && pageRows.isEmpty() && pageShelves.isEmpty() && pageError == null && !(tab == "搜索" && query.isBlank() && pageCategories.isNotEmpty())) item { Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 LocalizedIcon(Icons.Rounded.Headphones, null, Modifier.size(54.dp), tint = colors.secondaryText)
                 LocalizedText(when { tab == "资料库" && section != "下载" && !signedIn -> "登录后查看你的 Apple 播客资料库"; tab == "搜索" -> "搜索你感兴趣的声音"; else -> "这里暂时没有内容" }, Modifier.padding(top = 16.dp))
@@ -562,7 +473,7 @@ private fun sessionToken(): String? = CookieManager.getInstance().getCookie("htt
             if(tab == "搜索" && query.isBlank() && browseCategory == null && detail == null) {
                 item { LocalizedText("浏览分类",fontSize = 24.sp,fontWeight = FontWeight.Bold) }
                 items(pageCategories.chunked(2)) { group -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    group.forEach { category -> Box(Modifier.weight(1f).height(90.dp).clip(RoundedCornerShape(16.dp)).background(Color(category.color)).glassTap { browseCategory = category }) {
+                    group.forEach { category -> Box(Modifier.weight(1f).height(90.dp).clip(RoundedCornerShape(16.dp)).background(Color(category.color)).glassTap { viewModel.openCategory(category) }) {
                         AsyncImage(category.artwork,null,Modifier.fillMaxHeight().fillMaxWidth(.5f).align(Alignment.CenterEnd),contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                         LocalizedText(category.title,Modifier.align(Alignment.BottomStart).fillMaxWidth(.7f).padding(12.dp),fontWeight = FontWeight.Bold,fontSize = 17.sp,color = Color.White,maxLines = 2)
                     } }; if(group.size == 1) Spacer(Modifier.weight(1f))
@@ -573,14 +484,14 @@ private fun sessionToken(): String? = CookieManager.getInstance().getCookie("htt
                     if (chart == null) {
                         LocalizedText(shelf.title, fontSize = 23.sp, fontWeight = FontWeight.Bold)
                     } else {
-                        Row(Modifier.fillMaxWidth().glassTap { section = chart.section; tab = "排行榜" }.heightIn(min = 48.dp),
+                        Row(Modifier.fillMaxWidth().glassTap { viewModel.openChart(chart.section) }.heightIn(min = 48.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             LocalizedText(chart.title, Modifier.weight(1f), fontSize = 23.sp, fontWeight = FontWeight.Bold)
                             LocalizedIcon(Icons.Rounded.ChevronRight, null)
                         }
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        items(shelf.items, key = { it.id }) { entry -> Column(Modifier.width(155.dp).glassTap { if(entry.type == "podcasts") detail = entry else episodeInfo = entry }) {
+                        items(shelf.items, key = { it.id }) { entry -> Column(Modifier.width(155.dp).glassTap { if(entry.type == "podcasts") viewModel.openDetail(entry) else episodeInfo = entry }) {
                             AsyncImage(entry.artwork,entry.title,Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)))
                             androidx.compose.material3.Text(entry.title,Modifier.padding(top = 8.dp), maxLines = 2,overflow = TextOverflow.Ellipsis)
                             androidx.compose.material3.Text(entry.author,maxLines = 1,overflow = TextOverflow.Ellipsis,color = colors.secondaryText,fontSize = 13.sp)
@@ -588,10 +499,10 @@ private fun sessionToken(): String? = CookieManager.getInstance().getCookie("htt
                     }
                 } }
             } else if(tab == "资料库" && section == "概览" && detail == null) {
-                item { LibraryHubHeader(libraryPreferences, layoutRevision, { section = it }, { detail = it }) }
-                items(pageRows.chunked(2)) { group -> LibraryGridRow(group) { detail = it } }
+                item { LibraryHubHeader(libraryPreferences, effectiveLayoutRevision, viewModel::selectSection, viewModel::openDetail) }
+                items(pageRows.chunked(2)) { group -> LibraryGridRow(group, viewModel::openDetail) }
             } else items(pageRows, key = { it.type + it.id }, contentType = { it.type }) { item ->
-                Column(Modifier.animateItem(fadeInSpec = tween(180),fadeOutSpec = tween(120),placementSpec = tween(240))) { Row(Modifier.fillMaxWidth().glassTap { if (item.type == "podcasts") detail = item else episodeInfo = item }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.animateItem(fadeInSpec = tween(180),fadeOutSpec = tween(120),placementSpec = tween(240))) { Row(Modifier.fillMaxWidth().glassTap { if (item.type == "podcasts") viewModel.openDetail(item) else episodeInfo = item }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Artwork(item, 70)
                     Column(Modifier.weight(1f).padding(horizontal = 14.dp)) { androidx.compose.material3.Text(item.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis); androidx.compose.material3.Text(item.author, fontSize = 13.sp, color = secondaryInk, maxLines = 1) }
                     if (item.type != "podcasts") SoftIconButton(onClick = { play(item, queueItems = if(detail != null) pageRows else emptyList()) }) { LocalizedIcon(Icons.Rounded.PlayCircle, "播放", tint = if(detail != null) ink else MaterialTheme.colorScheme.primary) }
@@ -613,7 +524,7 @@ private fun sessionToken(): String? = CookieManager.getInstance().getCookie("htt
                                             if (tab == "资料库" && section == "下载") "删除下载" else "下载",
                                             if (tab == "资料库" && section == "下载") Icons.Rounded.Delete else Icons.Rounded.Download,
                                             dividerAfter = true
-                                        ) { downloadItem(item) },
+                                        ) { viewModel.download(item) },
                                         GlassMenuAction("取消保存", Icons.Rounded.BookmarkRemove) { update(item, false) }
                                     ),
                                     onDismiss = { actions = false }
@@ -622,17 +533,10 @@ private fun sessionToken(): String? = CookieManager.getInstance().getCookie("htt
                         }
                     }
                 }
-                if(tab == "资料库" && section == "下载") downloadEntries[item.id]?.let { entry -> LocalizedText(entry.status, color = colors.secondaryText, fontSize = 13.sp)
-                    if(entry.retryable) SoftTextButton(onClick = { runCatching { downloads.retry(item) }.onFailure { scope.launch { snackbar.showLocalizedSnackbar("无法重试，请删除后重新下载") } }; refresh++ }) { LocalizedText("重试下载") }
-                }
+                if(tab == "资料库" && section == "下载") DownloadStatus(viewModel, item)
                 HorizontalDivider(color = colors.divider) }
             }
-            if (pageHasMore) item { SoftTextButton(enabled = !pageLoading, onClick = { if (paginationJob?.isActive != true) paginationJob = scope.launch {
-                loading = true
-                try { rows = (rows + api.more()).distinctBy { it.type + it.id }; hasMore = api.next != null; PageMemory.pages[loadedPage] = CachedPage(rows,shelves,categories,homeWarning,api.paginationSnapshot()) }
-                catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; snackbar.showLocalizedSnackbar(e.message ?: "加载下一页失败") }
-                finally { loading = false }
-            } }) { LocalizedText("加载更多") } }
+            if (pageHasMore) item { SoftTextButton(enabled = !pageLoading, onClick = viewModel::loadMore) { LocalizedText("加载更多") } }
         }
         TopScrollEdgeEffect(
             pageListState,
@@ -642,10 +546,7 @@ private fun sessionToken(): String? = CookieManager.getInstance().getCookie("htt
         if (searchRoot != null) {
             GlassSearchField(
                 query = query,
-                onQueryChange = {
-                    query = it
-                    browseCategory = null
-                },
+                onQueryChange = viewModel::updateQuery,
                 statusBarTop = statusBarTop,
                 compactProgress = searchMorph,
                 modifier = Modifier
@@ -682,9 +583,49 @@ private fun sessionToken(): String? = CookieManager.getInstance().getCookie("htt
         }
         }
     }
-    episodeInfo?.let { item -> EpisodeDetails(item, api, { episodeInfo = null }, { play(it, queueItems = if(detail != null) pageRows else emptyList()) }, { update(it,true) }, { play(it,true) }, { downloadItem(it) }, { ep, complete ->
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                alpha = .18f * playerDepthProgress(playerExpandProgress.floatValue)
+            }
+            .background(Color.Black)
+    )
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        BottomDock(
+            compact,
+            tab,
+            dockCurrent,
+            playing,
+            playbackLoading,
+            playerExpandProgress = playerExpandProgress,
+            showPlayer = !fullPlayer,
+            onTab = viewModel::selectTab,
+            onExpand = { compact = false },
+            onPlayer = {
+                scope.launch {
+                    playerExpandProgress.floatValue = 0f
+                    fullPlayer = true
+                }
+            },
+            onToggle = {
+                player?.run {
+                    if (playWhenReady) pause()
+                    else {
+                        if (playbackState == androidx.media3.common.Player.STATE_IDLE) prepare()
+                        play()
+                    }
+                }
+            },
+            onNext = { player?.seekToNextMediaItem() },
+            onPlayerBounds = { if (!fullPlayer) miniPlayerBounds = it },
+            onCoverBounds = { if (!fullPlayer) miniPlayerCoverBounds = it }
+        )
+    }
+    episodeInfo?.let { item -> EpisodeDetails(item, api, { episodeInfo = null }, { play(it, queueItems = if(detail != null) pageRows else emptyList()) }, { update(it,true) }, { play(it,true) }, { viewModel.download(it) }, { ep, complete ->
         if(!signedIn) auth = true else scope.launch {
-            try { api.savePosition(ep.id, if(complete) ep.duration.coerceAtLeast(0) else 0, complete, java.time.Instant.now().toString()); snackbar.showLocalizedSnackbar("播放状态已更新"); refresh++ }
+            try { api.savePosition(ep.id, if(complete) ep.duration.coerceAtLeast(0) else 0, complete, java.time.Instant.now().toString()); snackbar.showLocalizedSnackbar("播放状态已更新"); viewModel.refresh() }
             catch(e: Exception) { snackbar.showLocalizedSnackbar(e.message ?: "更新失败") }
         }
     }) }
@@ -709,8 +650,8 @@ private fun sessionToken(): String? = CookieManager.getInstance().getCookie("htt
             onDismiss = { appSettings = false },
             onManageDownloads = {
                 appSettings = false
-                tab = "资料库"
-                section = "下载"
+                viewModel.selectTab("资料库")
+                viewModel.selectSection("下载")
             },
             onManageAccount = {
                 appSettings = false
@@ -722,21 +663,32 @@ private fun sessionToken(): String? = CookieManager.getInstance().getCookie("htt
             }
         )
     }
-    AnimatedVisibility(auth,enter = fadeIn(tween(180)) + slideInVertically(tween(260,easing = MotionTokens.enter)) { it/12 },exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { it/12 }) { AccountScreen(signedIn,api.storefront,api,::sessionToken, { auth = false }, { signedIn = true; auth = false; refresh++ }, {
+    AnimatedVisibility(auth,enter = fadeIn(tween(180)) + slideInVertically(tween(260,easing = MotionTokens.enter)) { it/12 },exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { it/12 }) { AccountScreen(signedIn,api.storefront,api,viewModel::mediaUserToken, { auth = false }, { viewModel.setSignedIn(true); auth = false; viewModel.refresh() }, {
         CookieManager.getInstance().removeAllCookies {
             CookieManager.getInstance().flush()
-            signedIn = false
-            api.storefront = "cn"
-            rows = emptyList()
+            viewModel.signOut()
             auth = false
-            refresh++
         }
     }) }
     if(fullPlayer) (pendingPlayback ?: current)?.let { displayed -> FullPlayer(displayed, playing, playbackLoading, player,
-        onDismiss = { fullPlayer = false }, onToggle = { player?.run { if(playWhenReady) pause() else { if(playbackState == androidx.media3.common.Player.STATE_IDLE) prepare(); play() } } },
+        expandProgress = playerExpandProgress,
+        sourceBounds = miniPlayerBounds,
+        sourceCoverBounds = miniPlayerCoverBounds,
+        onDismiss = {
+            fullPlayer = false
+            playerExpandProgress.floatValue = 0f
+        },
+        onToggle = { player?.run { if(playWhenReady) pause() else { if(playbackState == androidx.media3.common.Player.STATE_IDLE) prepare(); play() } } },
+        onNext = { player?.seekToNextMediaItem() },
         onSeek = { player?.seekTo(it) }, onSpeed = { player?.setPlaybackSpeed(it) },
-        onQueue = { fullPlayer = false; queue = true }, onSave = { if (!signedIn) fullPlayer = false; update(displayed, true) },
-        sourceBounds = miniPlayerBounds, onSleep = { PlaybackService.active?.setSleep(it) }, onStatusCoverage = { playerCoversBars = it }) }
+        onQueue = { closeFullPlayer { queue = true } },
+        onSave = {
+            if (!signedIn) closeFullPlayer { update(displayed, true) }
+            else update(displayed, true)
+        },
+        onSleep = { PlaybackService.active?.setSleep(it) },
+        onStatusCoverage = { playerCoversBars.value = it }
+    ) }
     if (queue) SoftSheet(onDismissRequest = { queue = false }) {
         val controller = player
         val entries = remember(queueRefresh, controller?.mediaItemCount) { (0 until (controller?.mediaItemCount ?: 0)).map { controller!!.getMediaItemAt(it) } }
@@ -760,6 +712,27 @@ private fun sessionToken(): String? = CookieManager.getInstance().getCookie("htt
             }
         )
     }
+    }
+}
+
+@Composable
+private fun CastflowSystemBars(
+    effectiveDark: Boolean,
+    auth: Boolean,
+    fullPlayer: Boolean,
+    background: Color,
+    playerCoversBars: State<Boolean>
+) {
+    val context = LocalContext.current
+    val lightStatusIcons = !effectiveDark &&
+        (auth || (!playerCoversBars.value && background.luminance() > .179f))
+    val lightNavigationIcons = !effectiveDark && (auth || !fullPlayer)
+    SideEffect {
+        val activity = context as? android.app.Activity ?: return@SideEffect
+        androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
+            isAppearanceLightStatusBars = lightStatusIcons
+            isAppearanceLightNavigationBars = lightNavigationIcons
+        }
     }
 }
 
@@ -928,4 +901,17 @@ private fun PageHeader(
 @Composable private fun Artwork(item: PodcastItem, size: Int) {
     val colors = CastflowTokens.colors
     AsyncImage(item.artwork, item.title, Modifier.size(size.dp).clip(RoundedCornerShape(14.dp)).background(colors.placeholder))
+}
+
+@Composable
+private fun DownloadStatus(viewModel: CastflowViewModel, item: PodcastItem) {
+    val entries by viewModel.downloadEntries.collectAsStateWithLifecycle()
+    entries[item.id]?.let { entry ->
+        LocalizedText(entry.status, color = CastflowTokens.colors.secondaryText, fontSize = 13.sp)
+        if (entry.retryable) {
+            SoftTextButton(onClick = { viewModel.retryDownload(item) }) {
+                LocalizedText("重试下载")
+            }
+        }
+    }
 }

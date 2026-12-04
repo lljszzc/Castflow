@@ -4,7 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 
-private val labels = mapOf(
+internal val uiStringMappings = listOf(
     "热门节目排行" to R.string.chart_shows,
     "热门单集排行" to R.string.chart_episodes,
     "订阅节目排行" to R.string.chart_subscribers,
@@ -165,7 +165,7 @@ private val labels = mapOf(
     "请稍后重试" to R.string.ui_154,
     "请检查安装权限" to R.string.ui_155,
     "外观" to R.string.ui_156,
-    "播放" to R.string.ui_157,
+    "播放设置" to R.string.ui_157,
     "应用" to R.string.ui_158,
     "保持明亮界面" to R.string.ui_159,
     "柔和的中性深灰背景" to R.string.ui_160,
@@ -223,8 +223,34 @@ private val labels = mapOf(
     "超自然奇談" to R.string.category_30,
     "電視與電影" to R.string.category_31,
     "音樂" to R.string.category_32,
-    "體育" to R.string.category_33
+    "體育" to R.string.category_33,
+    "暂时无法获取服务配置" to R.string.ui_182,
+    "GitHub 请求失败（%s）" to R.string.ui_183,
+    "GitHub 下载失败（%s）" to R.string.ui_184,
+    "更新安装包无效" to R.string.ui_185,
+    "版本号不是有效的 SemVer" to R.string.ui_186,
+    "Release 缺少版本标签" to R.string.ui_102,
+    "SemVer 预发布数字不能以 0 开头" to R.string.ui_102,
+    "GitHub API 重定向地址不安全" to R.string.ui_147,
+    "GitHub Release 信息过大" to R.string.ui_147,
+    "GitHub 请求地址不安全" to R.string.ui_147,
+    "GitHub 重定向缺少目标地址" to R.string.ui_147,
+    "GitHub 重定向次数过多" to R.string.ui_147,
+    "GitHub 重定向地址不安全" to R.string.ui_147,
+    "更新正在下载，请稍候" to R.string.ui_154,
+    "无法创建更新缓存目录" to R.string.ui_148,
+    "无法保存更新安装包" to R.string.ui_168,
+    "更新下载地址不安全" to R.string.ui_148,
+    "GitHub 下载重定向地址不安全" to R.string.ui_148,
+    "更新安装包过大" to R.string.ui_148,
+    "更新安装包大小不一致" to R.string.ui_185,
+    "更新安装包应用标识不一致" to R.string.ui_185,
+    "更新安装包版本未增加" to R.string.ui_185,
+    "更新安装包版本名不一致" to R.string.ui_185,
+    "更新安装包签名不一致" to R.string.ui_185,
+    "没有可安装的更新" to R.string.ui_168
 )
+private val labels by lazy { uiStringMappings.toMap() }
 private val canonicalLabels by lazy { labels.entries.associate { editorialTitle(it.key) to it.value } }
 private val labelPatterns = listOf(
     "账户地区：" to "账户地区：%s",
@@ -244,8 +270,20 @@ fun uiText(text: String, context: Context): String {
     if(text.endsWith(" 分钟后暂停")) return context.getString(labels.getValue("%s 分钟后暂停"),text.removeSuffix(" 分钟后暂停"))
     if(text.endsWith(" 分钟")) return context.getString(labels.getValue("%s 分钟"),text.removeSuffix(" 分钟"))
     if(text.startsWith("请求失败（") && text.endsWith("）")) return context.getString(labels.getValue("请求失败（%s）"),text.removePrefix("请求失败（").removeSuffix("）"))
+    if(text.startsWith("GitHub 请求失败（") && text.endsWith("）")) return context.getString(labels.getValue("GitHub 请求失败（%s）"),text.removePrefix("GitHub 请求失败（").removeSuffix("）"))
+    if(text.startsWith("GitHub 下载失败（") && text.endsWith("）")) return context.getString(labels.getValue("GitHub 下载失败（%s）"),text.removePrefix("GitHub 下载失败（").removeSuffix("）"))
     return text
 }
+internal fun uiStringResource(text: String): Int? =
+    labels[text] ?: canonicalLabels[editorialTitle(text)]
+internal fun hasUiStringMapping(text: String): Boolean =
+    uiStringResource(text) != null ||
+        labelPatterns.any { (prefix, _) -> text.startsWith(prefix) } ||
+        text.endsWith(" 分钟后暂停") ||
+        text.endsWith(" 分钟") ||
+        (text.startsWith("请求失败（") && text.endsWith("）")) ||
+        (text.startsWith("GitHub 请求失败（") && text.endsWith("）")) ||
+        (text.startsWith("GitHub 下载失败（") && text.endsWith("）"))
 @Composable fun localizedString(text: String): String {
     LocalConfiguration.current
     return uiText(text,LocalContext.current)

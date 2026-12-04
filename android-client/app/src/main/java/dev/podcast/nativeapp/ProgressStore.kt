@@ -4,6 +4,8 @@ import androidx.core.content.edit
 
 import android.content.Context
 import org.json.JSONObject
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Instant
 
 class ProgressStore(context: Context) {
@@ -35,6 +37,7 @@ class ProgressStore(context: Context) {
 
     companion object {
         private val lock = Any()
+        private val syncLock = Mutex()
         internal fun newerProgress(local: JSONObject?, remote: JSONObject?): JSONObject? {
             fun time(value: JSONObject?) = runCatching {
                 Instant.parse(value?.optString("recordedAtTimestamp"))
@@ -45,11 +48,32 @@ class ProgressStore(context: Context) {
             if (value?.optBoolean("completed") == true) 0 else value?.optLong("positionInMilliseconds")?.coerceAtLeast(0) ?: 0
     }
     suspend fun sync(id: String, value: JSONObject, api: Api) {
-        val timestamp = value.getString("recordedAtTimestamp")
-        api.savePosition(id,value.getLong("positionInMilliseconds"),value.optBoolean("completed"),timestamp)
-        synchronized(lock) {
-            val latest = read(id)
-            if (latest?.optString("recordedAtTimestamp") == timestamp) accept(id, latest.put("pending", false))
+        syncLock.withLock {
+            val timestamp = value.getString("recordedAtTimestamp")
+            api.savePosition(id, value.getLong("positionInMilliseconds"), value.optBoolean("completed"), timestamp)
+            synchronized(lock) {
+                val latest = read(id)
+                markProgressSynced(latest, timestamp)?.let { accept(id, it) }
+            }
         }
     }
+    internal fun pendingRecords(): List<Pair<String, JSONObject>> = synchronized(lock) {
+        pendingProgressRecords(prefs.all)
+    }
+    suspend fun flushPending(api: Api): Int {
+        var synced = 0
+        pendingRecords().forEach { (id, value) ->
+            runCatching { sync(id, value, api) }.onSuccess { synced++ }
+        }
+        return synced
+    }
 }
+
+internal fun markProgressSynced(latest: JSONObject?, timestamp: String): JSONObject? =
+    latest?.takeIf { it.optString("recordedAtTimestamp") == timestamp }?.put("pending", false)
+
+internal fun pendingProgressRecords(values: Map<String, *>): List<Pair<String, JSONObject>> =
+    values.mapNotNull { (id, raw) ->
+        val value = runCatching { JSONObject(raw as String) }.getOrNull()
+        if (value?.optBoolean("pending") == true) id to value else null
+    }

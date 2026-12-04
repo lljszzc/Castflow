@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.content.pm.Signature
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import androidx.core.content.edit
 import androidx.core.net.toUri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -41,6 +42,7 @@ internal const val DEFAULT_RELEASE_PAGE_URL =
     "https://github.com/lljszzc/Castflow/releases/latest"
 internal const val NETWORK_FALLBACK_MESSAGE =
     "当前网络可能无法直连 GitHub，请前往 Release 页面手动下载安装。"
+internal const val MAX_UPDATE_REDIRECTS = 5
 
 internal fun shouldRunAutomaticUpdateCheck(
     enabled: Boolean,
@@ -216,15 +218,17 @@ internal object GitHubUpdateHttp {
     private const val userAgent = "Castflow-Android/${BuildConfig.VERSION_NAME} (+https://github.com/lljszzc/Castflow)"
 
     suspend fun readLatestRelease(): String {
-        val connection = open(GitHubUpdateUrls.API_URL)
-        connection.setRequestProperty("Accept", "application/vnd.github+json")
-        connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-        connection.setRequestProperty("User-Agent", userAgent)
+        val connection = openFollowingRedirects(
+            initialUrl = GitHubUpdateUrls.API_URL,
+            initialAllowed = GitHubUpdateUrls::isAllowedApi,
+            redirectAllowed = GitHubUpdateUrls::isAllowedApi
+        ) {
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+            setRequestProperty("User-Agent", userAgent)
+        }
         try {
             val code = connection.responseCode
-            require(GitHubUpdateUrls.isAllowedApi(connection.url.toString())) {
-                "GitHub API 重定向地址不安全"
-            }
             if (code !in 200..299) throw IOException("GitHub 请求失败（$code）")
             connection.inputStream.use { input ->
                 val output = ByteArrayOutputStream()
@@ -247,11 +251,72 @@ internal object GitHubUpdateHttp {
 
     fun open(url: String): HttpURLConnection =
         (URI(url).toURL().openConnection() as HttpURLConnection).apply {
-            instanceFollowRedirects = true
+            instanceFollowRedirects = false
             connectTimeout = connectTimeoutMillis
             readTimeout = readTimeoutMillis
             setRequestProperty("User-Agent", userAgent)
         }
+
+    suspend fun openFollowingRedirects(
+        initialUrl: String,
+        initialAllowed: (String) -> Boolean,
+        redirectAllowed: (String) -> Boolean,
+        configure: HttpURLConnection.() -> Unit = {}
+    ): HttpURLConnection {
+        require(initialAllowed(initialUrl)) { "GitHub 请求地址不安全" }
+        var currentUrl = initialUrl
+        var redirects = 0
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val connection = open(currentUrl)
+            connection.configure()
+            val code = connection.responseCode
+            if (code in setOf(301, 302, 307, 308)) {
+                val location = connection.getHeaderField("Location")
+                connection.disconnect()
+                require(!location.isNullOrBlank()) { "GitHub 重定向缺少目标地址" }
+                currentUrl = resolveAllowedRedirect(currentUrl, location, redirectAllowed)
+                redirects++
+                require(redirects <= MAX_UPDATE_REDIRECTS) { "GitHub 重定向次数过多" }
+                continue
+            }
+            return connection
+        }
+    }
+}
+
+internal fun resolveAllowedRedirect(
+    currentUrl: String,
+    location: String,
+    allowed: (String) -> Boolean
+): String {
+    val resolved = URI(currentUrl).resolve(location).toString()
+    require(allowed(resolved)) { "GitHub 重定向地址不安全" }
+    return resolved
+}
+
+internal class DownloadProgressThrottle(
+    private val now: () -> Long = System::currentTimeMillis,
+    private val intervalMs: Long = 80L
+) {
+    private var lastEmissionMs = Long.MIN_VALUE
+    private var lastPercent = -1
+
+    fun shouldEmit(downloadedBytes: Long, totalBytes: Long, complete: Boolean = false): Boolean {
+        val percent = if (totalBytes > 0) {
+            (downloadedBytes.toDouble() / totalBytes.toDouble() * 100.0).toInt().coerceIn(0, 100)
+        } else {
+            0
+        }
+        val timestamp = now()
+        val elapsed = if (lastEmissionMs == Long.MIN_VALUE) Long.MAX_VALUE else timestamp - lastEmissionMs
+        if (complete || lastEmissionMs == Long.MIN_VALUE || percent >= lastPercent + 1 || elapsed >= intervalMs) {
+            lastEmissionMs = timestamp
+            lastPercent = percent
+            return true
+        }
+        return false
+    }
 }
 
 sealed interface UpdateCheckResult {
@@ -327,7 +392,7 @@ class AppUpdater private constructor(context: Context) {
     var autoCheckUpdatesEnabled: Boolean
         get() = prefs.getBoolean(AUTO_CHECK_UPDATES_KEY, false)
         set(value) {
-            prefs.edit().putBoolean(AUTO_CHECK_UPDATES_KEY, value).apply()
+            prefs.edit { putBoolean(AUTO_CHECK_UPDATES_KEY, value) }
         }
 
     val lastUpdateCheckTimestampMs: Long
@@ -380,9 +445,7 @@ class AppUpdater private constructor(context: Context) {
                 _state.value = UpdateState.Idle
                 throw error
             } finally {
-                prefs.edit()
-                    .putLong(LAST_UPDATE_CHECK_TIMESTAMP_KEY, System.currentTimeMillis())
-                    .apply()
+                prefs.edit { putLong(LAST_UPDATE_CHECK_TIMESTAMP_KEY, System.currentTimeMillis()) }
             }
         }
     }
@@ -405,16 +468,19 @@ class AppUpdater private constructor(context: Context) {
         )
         downloadJob = scope.launch {
             try {
-                val file = downloadApk(appContext, release, asset) { downloaded, total ->
-                    _state.value = UpdateState.Downloading(
-                        progress = if (total > 0) {
-                            (downloaded.toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f)
-                        } else {
-                            0f
-                        },
-                        downloadedBytes = downloaded,
-                        totalBytes = total
-                    )
+                val throttle = DownloadProgressThrottle()
+                val file = downloadApk(appContext, release, asset) { downloaded, total, complete ->
+                    if (throttle.shouldEmit(downloaded, total, complete)) {
+                        _state.value = UpdateState.Downloading(
+                            progress = if (total > 0) {
+                                (downloaded.toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f)
+                            } else {
+                                0f
+                            },
+                            downloadedBytes = downloaded,
+                            totalBytes = total
+                        )
+                    }
                 }
                 _state.value = UpdateState.ReadyToInstall(file)
             } catch (_: CancellationException) {
@@ -454,7 +520,7 @@ private suspend fun downloadApk(
     context: Context,
     release: GitHubRelease,
     asset: GitHubReleaseAsset,
-    onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
+    onProgress: (downloadedBytes: Long, totalBytes: Long, complete: Boolean) -> Unit
 ): File {
     val directory = File(context.cacheDir, "updates").apply {
         check(exists() || mkdirs()) { "无法创建更新缓存目录" }
@@ -466,13 +532,15 @@ private suspend fun downloadApk(
     val temporary = File(directory, "castflow-update.apk.part")
     try {
         require(GitHubUpdateUrls.isAllowedDownload(asset.downloadUrl)) { "更新下载地址不安全" }
-        val connection = GitHubUpdateHttp.open(asset.downloadUrl)
-        connection.setRequestProperty("Accept", "application/octet-stream")
+        val connection = GitHubUpdateHttp.openFollowingRedirects(
+            initialUrl = asset.downloadUrl,
+            initialAllowed = GitHubUpdateUrls::isAllowedDownload,
+            redirectAllowed = GitHubUpdateUrls::isAllowedRedirect
+        ) {
+            setRequestProperty("Accept", "application/octet-stream")
+        }
         try {
             val code = connection.responseCode
-            require(GitHubUpdateUrls.isAllowedRedirect(connection.url.toString())) {
-                "GitHub 下载重定向地址不安全"
-            }
             if (code !in 200..299) throw IOException("GitHub 下载失败（$code）")
             val contentLength = connection.contentLengthLong.takeIf { it > 0 }
             val totalBytes = contentLength ?: asset.sizeBytes
@@ -488,10 +556,11 @@ private suspend fun downloadApk(
                         downloaded += count
                         require(downloaded <= 200L * 1024L * 1024L) { "更新安装包过大" }
                         output.write(buffer, 0, count)
-                        onProgress(downloaded, totalBytes)
+                        onProgress(downloaded, totalBytes, false)
                     }
                 }
             }
+            onProgress(downloaded, totalBytes, true)
             if (asset.sizeBytes > 0) {
                 require(downloaded == asset.sizeBytes) { "更新安装包大小不一致" }
             }

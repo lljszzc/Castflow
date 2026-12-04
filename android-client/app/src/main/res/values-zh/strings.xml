@@ -225,4 +225,9 @@
     <string name="chart_shows">热门节目排行</string>
     <string name="chart_episodes">热门单集排行</string>
     <string name="chart_subscribers">订阅节目排行</string>
+    <string name="ui_182">暂时无法获取服务配置</string>
+    <string name="ui_183">GitHub 请求失败（%s）</string>
+    <string name="ui_184">GitHub 下载失败（%s）</string>
+    <string name="ui_185">更新安装包无效</string>
+    <string name="ui_186">版本号不是有效的 SemVer</string>
 </resources>

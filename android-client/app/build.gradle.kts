@@ -12,8 +12,8 @@ android {
         applicationId = "dev.podcast.nativeapp"
         minSdk = 29
         targetSdk = 36
-        versionCode = 10300
-        versionName = "1.3.0"
+        versionCode = 10301
+        versionName = "1.3.1"
     }
     signingConfigs {
         if (releaseKeystore != null && releaseStorePassword != null && releaseKeyAlias != null && releaseKeyPassword != null) {

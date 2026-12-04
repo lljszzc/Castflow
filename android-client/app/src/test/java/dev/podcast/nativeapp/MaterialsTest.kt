@@ -2,11 +2,19 @@ package dev.podcast.nativeapp
 
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MaterialsTest {
+    @Test
+    fun playerBackgroundDarkeningIsBoundedAndMeetsContrastTarget() {
+        val result = boundedPlayerBackground(androidx.compose.ui.graphics.Color.White)
+        assertTrue(result.luminance() <= .16f)
+        assertTrue(boundedPlayerBackground(result).luminance() <= .16f)
+    }
+
     @Test fun apiLevelsSelectTheRequiredGlassTier() {
         assertEquals(GlassCapability.Scrim, glassCapabilityForSdk(29))
         assertEquals(GlassCapability.Scrim, glassCapabilityForSdk(30))

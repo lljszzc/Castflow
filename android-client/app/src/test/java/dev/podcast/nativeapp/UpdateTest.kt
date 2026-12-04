@@ -142,4 +142,43 @@ class UpdateTest {
             (newerInstalled.check() as UpdateCheckResult.UpToDate).versionName
         )
     }
+
+    @Test
+    fun redirectValidationRejectsHostChangesBeforeFollowing() {
+        assertEquals(
+            "https://github.com/lljszzc/Castflow/releases/download/v1.3.0/Castflow.apk",
+            resolveAllowedRedirect(
+                "https://github.com/lljszzc/Castflow/releases/download/old/Castflow.apk",
+                "/lljszzc/Castflow/releases/download/v1.3.0/Castflow.apk",
+                GitHubUpdateUrls::isAllowedRedirect
+            )
+        )
+        assertTrue(
+            runCatching {
+                resolveAllowedRedirect(
+                    "https://github.com/lljszzc/Castflow/releases/download/v1.3.0/Castflow.apk",
+                    "https://example.com/Castflow.apk",
+                    GitHubUpdateUrls::isAllowedRedirect
+                )
+            }.isFailure
+        )
+        assertTrue(GitHubUpdateUrls.isAllowedRedirect("https://release-assets.githubusercontent.com/file"))
+        assertEquals(5, MAX_UPDATE_REDIRECTS)
+    }
+
+    @Test
+    fun downloadProgressEmitsOnPercentOrTimeAndForcesCompletion() {
+        var now = 0L
+        val throttle = DownloadProgressThrottle(now = { now })
+        assertTrue(throttle.shouldEmit(0, 1_000))
+        now = 10
+        assertFalse(throttle.shouldEmit(0, 1_000))
+        now = 20
+        assertTrue(throttle.shouldEmit(20, 1_000))
+        now = 30
+        assertFalse(throttle.shouldEmit(21, 1_000))
+        now = 120
+        assertTrue(throttle.shouldEmit(21, 1_000))
+        assertTrue(throttle.shouldEmit(21, 1_000, complete = true))
+    }
 }

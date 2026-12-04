@@ -16,14 +16,19 @@ class Downloads(private val context: Context) {
         require(item.id.matches(Regex("\\d+")))
         val uri = item.audio.toUri()
         require(uri.scheme == "https") { "此音频暂不支持安全下载" }
-        if (prefs.contains(item.id)) return false
+        if (prefs.contains(item.id)) {
+            val existing = runCatching { JSONObject(prefs.getString(item.id, "") ?: "") }.getOrNull()
+            val status = existing?.optLong("downloadId")?.takeIf { it > 0 }?.let(::downloadStatus)
+            if (isLiveDownloadStatus(status)) return false
+            deleteRecord(item.id, existing?.optLong("downloadId"))
+        }
         val request = DownloadManager.Request(uri).setTitle(item.title).setDescription(item.author)
             .setAllowedOverMetered(!context.getSharedPreferences("library-layout", Context.MODE_PRIVATE).getBoolean("wifiOnly",true))
             .setAllowedOverRoaming(false)
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_PODCASTS, item.id + ".audio")
         val id = manager.enqueue(request)
-        val record = JSONObject().put("downloadId", id).put("title", item.title).put("author", item.author).put("artwork", item.artwork).put("duration", item.duration).put("audio",item.audio)
+        val record = downloadRecord(item, id)
         prefs.edit { putString(item.id, record.toString()) }
         return true
     }
@@ -33,8 +38,7 @@ class Downloads(private val context: Context) {
         val records = prefs.all.mapNotNull { (id, raw) ->
             runCatching {
                 val record = JSONObject(raw as String)
-                val item = PodcastItem(id, "podcast-episodes", record.getString("title"), record.getString("author"),
-                    record.optString("artwork"), record.optString("audio"), "", record.optLong("duration"))
+                val item = downloadItem(id, record)
                 record.getLong("downloadId") to item
             }.getOrNull()
         }.toMap()
@@ -72,7 +76,38 @@ class Downloads(private val context: Context) {
     fun retry(item: PodcastItem) { require(item.audio.startsWith("https://")); remove(item.id); enqueue(item) }
     fun remove(id: String) {
         val raw = prefs.getString(id, null) ?: return
-        manager.remove(JSONObject(raw).getLong("downloadId"))
+        val downloadId = runCatching { JSONObject(raw).getLong("downloadId") }.getOrNull()
+        deleteRecord(id, downloadId)
+    }
+    private fun downloadStatus(id: Long): Int? = runCatching {
+        manager.query(DownloadManager.Query().setFilterById(id)).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) else null
+        }
+    }.getOrNull()
+    private fun deleteRecord(id: String, downloadId: Long?) {
+        if (downloadId != null && downloadId > 0) manager.remove(downloadId)
         prefs.edit { remove(id) }
     }
 }
+
+internal fun downloadRecord(item: PodcastItem, downloadId: Long): JSONObject = JSONObject()
+    .put("downloadId", downloadId).put("title", item.title).put("author", item.author)
+    .put("artwork", item.artwork).put("duration", item.duration).put("audio", item.audio)
+    .put("showId", item.showId)
+
+internal fun downloadItem(id: String, record: JSONObject): PodcastItem = PodcastItem(
+    id,
+    "podcast-episodes",
+    record.getString("title"),
+    record.getString("author"),
+    record.optString("artwork"),
+    record.optString("audio"),
+    "",
+    record.optLong("duration"),
+    showId = record.optString("showId")
+)
+
+internal fun isLiveDownloadStatus(status: Int?): Boolean = status == DownloadManager.STATUS_PENDING ||
+    status == DownloadManager.STATUS_RUNNING ||
+    status == DownloadManager.STATUS_PAUSED ||
+    status == DownloadManager.STATUS_SUCCESSFUL

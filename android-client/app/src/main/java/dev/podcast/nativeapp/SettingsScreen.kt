@@ -130,7 +130,7 @@ fun SettingsScreen(
                     onClick = { onThemeSelection(themeSelection.copy(darkTheme = DarkTheme.OledBlack)) }
                 )
             }
-            SettingsSectionLabel("播放")
+            SettingsSectionLabel("播放设置")
             SettingsCard {
                 SettingsActionRow(
                     title = "默认播放速度",

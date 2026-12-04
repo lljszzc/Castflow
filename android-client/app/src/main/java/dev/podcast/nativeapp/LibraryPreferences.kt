@@ -20,6 +20,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
 
 class LibraryPreferences(context: Context) {
     val prefs = context.getSharedPreferences("library-layout", Context.MODE_PRIVATE)
@@ -62,12 +63,17 @@ class LibraryPreferences(context: Context) {
     }
 }
 @Composable fun LibraryEditor(preferences: LibraryPreferences, pins: Boolean, onDismiss: () -> Unit, onSaved: () -> Unit) {
+    val scope = rememberCoroutineScope()
     var selected by remember { mutableStateOf(preferences.categories()) }
     var pinned by remember { mutableStateOf(preferences.pins()) }
     SoftDialog(onDismissRequest = onDismiss, title = { LocalizedText(if (pins) "编辑置顶项" else "编辑类别") },
         showCancel = true, onConfirm = {
-            if (pins) preferences.pins(pinned) else preferences.categories(selected)
-            onSaved()
+            scope.launch {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    if (pins) preferences.pins(pinned) else preferences.categories(selected)
+                }
+                onSaved()
+            }
         }) {
         Column {
             if(pins && pinned.isEmpty()) LocalizedText("在节目详情中点“置顶”，即可加入此处。")

@@ -96,7 +96,7 @@ fun UpdateDialog(
 
     LaunchedEffect(Unit) {
         val current = updater.state.value
-        if (current !is UpdateState.Downloading && current !is UpdateState.ReadyToInstall) {
+        if (current == UpdateState.Idle) {
             checkNow()
         }
     }
@@ -194,6 +194,7 @@ fun UpdateDialog(
                         }
                         if (installError != null) {
                             LocalizedText("无法启动安装器", color = colors.error)
+                            LocalizedText(installError.orEmpty(), color = colors.secondaryText, fontSize = 13.sp)
                         }
                         SoftFilledButton(
                             onClick = ::install,

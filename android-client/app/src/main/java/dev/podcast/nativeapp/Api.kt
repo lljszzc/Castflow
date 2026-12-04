@@ -1,12 +1,12 @@
 package dev.podcast.nativeapp
 import androidx.core.graphics.toColorInt
-import androidx.core.net.toUri
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import org.json.JSONArray
 import java.net.HttpURLConnection
@@ -18,6 +18,89 @@ private val numericId = Regex("\\d+")
 data class PodcastItem(val id: String, val type: String, val title: String, val author: String, val artwork: String, val audio: String, val description: String, val duration: Long, val url: String = "", val showId: String = "")
 data class EditorialSection(val id: String, val title: String, val items: List<PodcastItem>)
 data class BrowseCategory(val id: String, val title: String, val artwork: String, val route: String, val color: Long = 0xFFE9EDF4)
+data class PageResult<T>(val items: List<T>, val cursors: List<String> = emptyList())
+internal fun parseBrowseCategories(payload: JSONObject, storefront: String, language: String): List<BrowseCategory> {
+    val result = linkedMapOf<String, BrowseCategory>()
+    fun walk(value: Any?) {
+        when (value) {
+            is JSONObject -> {
+                val attributes = value.optJSONObject("attributes")
+                val link = attributes?.optJSONObject("link")
+                if (link != null && link.optString("label").isNotBlank()) {
+                    val uri = runCatching { URI(link.optString("url")) }.getOrNull()
+                    val query = uri?.rawQuery.orEmpty().split('&').filter { it.isNotBlank() }
+                        .associate { part ->
+                            val name = part.substringBefore('=')
+                            name to java.net.URLDecoder.decode(part.substringAfter('=', ""), "UTF-8")
+                        }
+                    val id = query["id"] ?: query["fcId"]
+                    val route = when {
+                        uri?.path?.contains("top-charts") == true -> "charts:26"
+                        uri?.path?.contains("viewGenre") == true && id != null -> "charts:$id"
+                        uri?.path?.contains("viewGrouping") == true && id != null ->
+                            withEditorialWebContext("/v1/editorial/$storefront/groupings/$id", language)
+                        uri?.path?.contains("viewMultiRoom") == true && id != null ->
+                            withEditorialWebContext("/v1/editorial/$storefront/multirooms/$id", language)
+                        else -> null
+                    }
+                    if (route != null) {
+                        val artwork = attributes.optJSONObject("artwork")
+                        val art = artwork?.optString("url")
+                            ?.replace("{w}", "800")
+                            ?.replace("{h}", "200")
+                            ?.replace("{c}", "bb")
+                            ?.replace("{f}", "png")
+                            .orEmpty()
+                        fun color(key: String, fallback: Long) = runCatching {
+                            ("#" + artwork?.optString(key)).toColorInt().toLong() and 0xffffffffL
+                        }.getOrDefault(fallback)
+                        result[route] = BrowseCategory(
+                            value.optString("id"),
+                            link.optString("label"),
+                            art,
+                            route,
+                            color("bgColor", 0xFFE9EDF4)
+                        )
+                    }
+                }
+                value.keys().forEach { walk(value.opt(it)) }
+            }
+            is JSONArray -> (0 until value.length()).forEach { walk(value.opt(it)) }
+        }
+    }
+    walk(payload)
+    return result.values.toList()
+}
+
+internal fun parseEditorialSections(payload: JSONObject): List<EditorialSection> {
+    val found = linkedMapOf<String, PodcastItem>()
+    val sections = linkedMapOf<String, EditorialSection>()
+    fun walk(value: Any?) {
+        when (value) {
+            is JSONObject -> {
+                val contents = value.optJSONObject("relationships")?.optJSONObject("contents")
+                    ?.optJSONArray("data")?.items()
+                    ?.filter { it.optString("type") in setOf("podcasts", "podcast-episodes") && it.optJSONObject("attributes")?.has("name") == true }
+                    ?.map { it.item() }
+                    .orEmpty()
+                val title = value.optJSONObject("attributes")?.optString("name") ?: ""
+                if (title.isNotBlank() && contents.isNotEmpty()) {
+                    sections[value.optString("id")] = EditorialSection(value.optString("id"), title, contents)
+                }
+                if (value.optString("type") == "podcasts" && value.optJSONObject("attributes")?.has("name") == true) {
+                    val item = value.item()
+                    found.putIfAbsent(item.id, item)
+                }
+                value.keys().forEach { walk(value.opt(it)) }
+            }
+            is JSONArray -> (0 until value.length()).forEach { walk(value.opt(it)) }
+        }
+    }
+    walk(payload)
+    return uniqueEditorialSections(sections.values.toList()).ifEmpty {
+        if (found.isEmpty()) emptyList() else listOf(EditorialSection("editorial", "编辑精选", found.values.toList()))
+    }
+}
 internal fun withEditorialWebContext(path: String, language: String): String {
     if (!path.startsWith("/v1/editorial/")) return path
     val query = path.substringAfter('?', "")
@@ -51,7 +134,10 @@ fun JSONObject.item(): PodcastItem {
         a.optJSONObject("artwork")?.optString("url")?.replace("{w}","600")?.replace("{h}","600")?.replace("{f}","jpg") ?: "",
         a.optString("assetUrl"), a.optJSONObject("description")?.optString("standard") ?: "", a.optLong("durationInMilliseconds"), url, showId)
 }
-class Api(private val userToken: () -> String?) {
+class Api(
+    private val userToken: () -> String?,
+    private val bearerLoader: (() -> String)? = null
+) {
     private val publicCache = object : LinkedHashMap<String,Pair<Long,JSONObject>>(8,.75f,true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String,Pair<Long,JSONObject>>?) = size > 8
     }
@@ -59,6 +145,7 @@ class Api(private val userToken: () -> String?) {
     private var regionUser: String? = null
     private class HttpFailure(val code: Int) : java.io.IOException(if (code == 403) "登录会话不可用，请重新登录" else "请求失败（$code）")
     @Volatile private var bearer = ""
+    private val bearerRefreshLock = kotlinx.coroutines.sync.Mutex()
     var homeFailures = emptyList<String>()
         private set
     suspend fun home(signedIn: Boolean): List<EditorialSection> = coroutineScope {
@@ -71,35 +158,28 @@ class Api(private val userToken: () -> String?) {
         val basics = jobs.awaitAll().filterNotNull().filter { it.items.isNotEmpty() }
         val editorial = try { editorial() } catch(e: Exception) { if(e is kotlinx.coroutines.CancellationException) throw e; failures += "编辑精选"; emptyList() }
         homeFailures = failures.toList()
-        clearPagination()
         uniqueEditorialSections(basics + editorial)
     }
-    var storefront = "cn"
-    var next: String? = null
-        private set
-    private var pendingPages = emptyList<String>()
-    fun paginationSnapshot(): List<String> = listOfNotNull(next) + pendingPages
-    fun restorePagination(paths: List<String>) { cursors(paths) }
-    fun clearPagination() { next = null; pendingPages = emptyList() }
-    private fun cursors(paths: List<String>) { val all = paths.filter { it.isNotBlank() }.distinct(); next = all.firstOrNull(); pendingPages = all.drop(1) }
-    private fun page(data: JSONObject): List<PodcastItem> {
-        cursors(listOf(data.optString("next")))
-        return data.optJSONArray("data")?.items()?.map { it.item() } ?: emptyList()
+    @Volatile var storefront = "cn"
+    private fun cursors(paths: List<String>): List<String> = paths.filter { it.isNotBlank() }.distinct()
+    private fun page(data: JSONObject): PageResult<PodcastItem> {
+        return PageResult(
+            data.optJSONArray("data")?.items()?.map { it.item() }.orEmpty(),
+            cursors(listOf(data.optString("next")))
+        )
     }
-    suspend fun more(): List<PodcastItem> {
-        val uri = URI(next ?: return emptyList())
+    suspend fun more(cursors: List<String>): PageResult<PodcastItem> {
+        val uri = URI(cursors.firstOrNull() ?: return PageResult(emptyList()))
         require(uri.host == null || (uri.scheme == "https" && uri.host == "amp-api.podcasts.apple.com"))
         require(uri.path.startsWith("/v1/"))
-        val remaining = pendingPages
+        val remaining = cursors.drop(1)
         val payload = request(uri.rawPath + (uri.rawQuery?.let { "?$it" } ?: ""), uri.path.startsWith("/v1/me/"))
-        val items = resultsPage(payload)
-        cursors(listOfNotNull(next) + pendingPages + remaining)
-        return items
+        val result = resultsPage(payload)
+        return result.copy(cursors = cursors(result.cursors + remaining))
     }
-    private fun resultsPage(payload: JSONObject): List<PodcastItem> {
+    private fun resultsPage(payload: JSONObject): PageResult<PodcastItem> {
         val blocks = resultBlocks(payload) ?: return page(payload)
-        cursors(blocks.map { it.optString("next") })
-        return resultItems(blocks)
+        return PageResult(resultItems(blocks), cursors(blocks.map { it.optString("next") }))
     }
     private fun resultBlocks(payload: JSONObject): List<JSONObject>? {
         val results = payload.optJSONObject("results") ?: return null
@@ -122,35 +202,54 @@ class Api(private val userToken: () -> String?) {
         try {
             if(body != null) { c.doOutput = true; c.setRequestProperty("Content-Type", "application/json"); c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) } }
             val code = c.responseCode
-            if (code !in 200..299) throw HttpFailure(code)
+            if (code !in 200..299) {
+                c.errorStream?.use { it.readBytes() }
+                throw HttpFailure(code)
+            }
             return c.inputStream.bufferedReader().use { it.readText() }
         } finally { c.disconnect() }
     }
-    @Synchronized private fun ensureBearer() {
-        if (bearer.isNotEmpty()) {
+    @Synchronized private fun ensureBearer(force: Boolean = false) {
+        if (!force && bearer.isNotEmpty()) {
             val expiry = runCatching { JSONObject(String(android.util.Base64.decode(bearer.split('.')[1], android.util.Base64.URL_SAFE))).optLong("exp") }.getOrDefault(0)
             if (expiry > System.currentTimeMillis() / 1000 + 60) return
+        }
+        bearerLoader?.let {
+            bearer = it()
+            return
         }
         val html = http("https://podcasts.apple.com/cn/new")
         val path = Regex("<script[^>]+src=\"(/assets/index[^\"]+\\.js)\"").find(html)?.groupValues?.get(1) ?: error("暂时无法获取服务配置")
         val js = http("https://podcasts.apple.com$path")
         bearer = Regex("eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+").find(js)?.value ?: error("暂时无法获取服务令牌")
     }
+    internal suspend fun refreshBearerIfNeeded(failedBearer: String) {
+        bearerRefreshLock.withLock {
+            if (bearer == failedBearer) ensureBearer(force = true)
+        }
+    }
     suspend fun request(path: String, account: Boolean = false, method: String = "GET", body: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
-        val cacheable = method == "GET" && !account && path.startsWith("/v1/editorial/")
-        if(cacheable) synchronized(publicCache) { publicCache[path] }?.let { (time,data) -> if(System.currentTimeMillis()-time < 180_000) return@withContext data }
+        val requestedPath = if (path.startsWith("/v1/editorial/")) withEditorialWebContext(path, contentLanguage()) else path
+        val cacheKey = "${contentLanguage()}\u0000$storefront\u0000$requestedPath"
+        val cacheable = method == "GET" && !account && requestedPath.startsWith("/v1/editorial/")
+        if(cacheable) synchronized(publicCache) { publicCache[cacheKey] }?.let { (time,data) -> if(System.currentTimeMillis()-time < 180_000) return@withContext data }
         ensureBearer()
-        require(path.startsWith("/v1/"))
-        val text = try { http("https://amp-api.podcasts.apple.com$path", method, account, body) }
+        require(requestedPath.startsWith("/v1/"))
+        val usedBearer = bearer
+        val text = try { http("https://amp-api.podcasts.apple.com$requestedPath", method, account, body) }
         catch (e: HttpFailure) {
             // Retry only reads; repeating a mutation after an ambiguous response
             // could accidentally duplicate an operation.
             if (e.code != 401 || method != "GET") throw e
-            bearer = ""; ensureBearer(); http("https://amp-api.podcasts.apple.com$path", method, account)
+            refreshBearerIfNeeded(usedBearer)
+            http("https://amp-api.podcasts.apple.com$requestedPath", method, account)
         }
         val data = if (text.isBlank()) JSONObject() else JSONObject(text)
-        if(cacheable) synchronized(publicCache) { publicCache[path] = System.currentTimeMillis() to data }
+        if(cacheable) synchronized(publicCache) { publicCache[cacheKey] = System.currentTimeMillis() to data }
         data
+    }
+    fun clearPublicCache() {
+        synchronized(publicCache) { publicCache.clear() }
     }
     suspend fun accountRegion() {
         val user = userToken()
@@ -159,7 +258,7 @@ class Api(private val userToken: () -> String?) {
         rows?.optJSONObject(0)?.optString("id")?.takeIf { it.matches(Regex("[a-z]{2}")) }?.let { storefront = it }
         regionUser = user; regionCheckedAt = System.currentTimeMillis()
     }
-    suspend fun charts(episodes: Boolean = false, subscribers: Boolean = false, genre: String = "26"): List<PodcastItem> {
+    suspend fun charts(episodes: Boolean = false, subscribers: Boolean = false, genre: String = "26"): PageResult<PodcastItem> {
         return resultsPage(chartPayload(episodes, subscribers, genre, 30))
     }
     private suspend fun chartPayload(episodes: Boolean, subscribers: Boolean, genre: String, limit: Int): JSONObject {
@@ -187,35 +286,9 @@ class Api(private val userToken: () -> String?) {
     }
     suspend fun categories(): List<BrowseCategory> = withContext(Dispatchers.Default) {
         val payload = request("/v1/editorial/$storefront/groupings?name=search-landing&platform=web&l=${contentLanguage()}")
-        val result = linkedMapOf<String,BrowseCategory>()
-        fun walk(value: Any?) { when(value) {
-            is JSONObject -> {
-                val a = value.optJSONObject("attributes")
-                val link = a?.optJSONObject("link")
-                if(link != null && link.optString("label").isNotBlank()) {
-                    val uri = link.optString("url").toUri()
-                    val id = uri.getQueryParameter("id") ?: uri.getQueryParameter("fcId")
-                    val route = when {
-                        uri.path?.contains("top-charts") == true -> "charts:26"
-                        uri.path?.contains("viewGenre") == true && id != null -> "charts:$id"
-                        uri.path?.contains("viewGrouping") == true && id != null -> withEditorialWebContext("/v1/editorial/$storefront/groupings/$id", contentLanguage())
-                        uri.path?.contains("viewMultiRoom") == true && id != null -> withEditorialWebContext("/v1/editorial/$storefront/multirooms/$id", contentLanguage())
-                        else -> null
-                    }
-                    if(route != null) {
-                        val art = a.optJSONObject("artwork")?.optString("url")?.replace("{w}","800")?.replace("{h}","200")?.replace("{c}","bb")?.replace("{f}","png") ?: ""
-                        val artwork = a.optJSONObject("artwork")
-                        fun color(key: String, fallback: Long) = runCatching { ("#" + artwork?.optString(key)).toColorInt().toLong() and 0xffffffffL }.getOrDefault(fallback)
-                        result[route] = BrowseCategory(value.optString("id"),link.optString("label"),art,route,color("bgColor",0xFFE9EDF4))
-                    }
-                }
-                value.keys().forEach { walk(value.opt(it)) }
-            }
-            is JSONArray -> (0 until value.length()).forEach { walk(value.opt(it)) }
-        } }
-        walk(payload); result.values.toList()
+        parseBrowseCategories(payload, storefront, contentLanguage())
     }
-    suspend fun category(category: BrowseCategory): List<PodcastItem> {
+    suspend fun category(category: BrowseCategory): PageResult<PodcastItem> {
         if(category.route.startsWith("charts:")) return charts(genre = category.route.substringAfter(':'))
         val payload = request(withEditorialWebContext(category.route, contentLanguage()))
         val found = linkedMapOf<String,PodcastItem>()
@@ -223,36 +296,17 @@ class Api(private val userToken: () -> String?) {
             is JSONObject -> { if(x.optString("type") in setOf("podcasts","podcast-episodes") && x.optJSONObject("attributes")?.has("name") == true) { val item = x.item(); found[item.type+item.id] = item }; x.keys().forEach { walk(x.opt(it)) } }
             is JSONArray -> (0 until x.length()).forEach { walk(x.opt(it)) }
         } }
-        withContext(Dispatchers.Default) { walk(payload) }; return found.values.toList()
+        withContext(Dispatchers.Default) { walk(payload) }; return PageResult(found.values.toList())
     }
     private suspend fun editorial(): List<EditorialSection> = withContext(Dispatchers.Default) {
         val payload = request("/v1/editorial/$storefront/groupings?platform=web&name=podcasts&include%5Bgroupings%5D=category&l=${contentLanguage()}")
-        val found = linkedMapOf<String, PodcastItem>()
-        val sections = linkedMapOf<String,EditorialSection>()
-        fun walk(value: Any?) {
-            when (value) {
-                is JSONObject -> {
-                    val contents = value.optJSONObject("relationships")?.optJSONObject("contents")?.optJSONArray("data")?.items()?.filter { it.optString("type") in setOf("podcasts","podcast-episodes") && it.optJSONObject("attributes")?.has("name") == true }?.map { it.item() } ?: emptyList()
-                    val title = value.optJSONObject("attributes")?.optString("name") ?: ""
-                    if(title.isNotBlank() && contents.isNotEmpty()) sections[value.optString("id")] = EditorialSection(value.optString("id"),title,contents)
-                    if (value.optString("type") == "podcasts" && value.optJSONObject("attributes")?.has("name") == true) {
-                        val item = value.item(); found.putIfAbsent(item.id, item)
-                    }
-                    value.keys().forEach { walk(value.opt(it)) }
-                }
-                is JSONArray -> (0 until value.length()).forEach { walk(value.opt(it)) }
-            }
-        }
-        walk(payload)
-        uniqueEditorialSections(sections.values.toList()).ifEmpty {
-            if (found.isEmpty()) emptyList() else listOf(EditorialSection("editorial", "编辑精选", found.values.toList()))
-        }
+        parseEditorialSections(payload)
     }
-    suspend fun search(term: String): List<PodcastItem> {
+    suspend fun search(term: String): PageResult<PodcastItem> {
         return resultsPage(request("/v1/catalog/$storefront/search?term=${URLEncoder.encode(term,"UTF-8")}&types=podcasts,podcast-episodes&limit=20"))
     }
-    suspend fun library(path: String): List<PodcastItem> = page(request("/v1/me/$path?limit=30", true))
-    suspend fun episodes(id: String): List<PodcastItem> = page(request("/v1/catalog/$storefront/podcasts/$id?include=episodes").optJSONArray("data")?.optJSONObject(0)?.optJSONObject("relationships")?.optJSONObject("episodes") ?: JSONObject())
+    suspend fun library(path: String): PageResult<PodcastItem> = page(request("/v1/me/$path?limit=30", true))
+    suspend fun episodes(id: String): PageResult<PodcastItem> = page(request("/v1/catalog/$storefront/podcasts/$id?include=episodes").optJSONArray("data")?.optJSONObject(0)?.optJSONObject("relationships")?.optJSONObject("episodes") ?: JSONObject())
     suspend fun episode(id: String): PodcastItem = request("/v1/catalog/$storefront/podcast-episodes/$id").getJSONArray("data").getJSONObject(0).item()
     suspend fun update(item: PodcastItem, add: Boolean) {
         require(item.id.matches(numericId))

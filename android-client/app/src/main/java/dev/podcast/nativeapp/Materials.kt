@@ -3,6 +3,7 @@ package dev.podcast.nativeapp
 import android.graphics.RuntimeShader
 import android.graphics.drawable.BitmapDrawable
 import android.os.Build
+import android.util.LruCache
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Easing
 import androidx.compose.foundation.Canvas
@@ -448,17 +449,31 @@ data class ArtworkColors(
     val secondary get() = foreground.copy(alpha = .64f)
 }
 
-private val artworkColors = object : LinkedHashMap<String, ArtworkColors>(64, .75f, true) {
-    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ArtworkColors>?) = size > 64
+private val artworkColors = LruCache<String, ArtworkColors>(64)
+
+internal fun boundedPlayerBackground(dominant: Color, maxSteps: Int = 8): Color {
+    var candidate = androidx.compose.ui.graphics.lerp(dominant, Color(0xFF77717C), .6f)
+    if (candidate.luminance() <= .16f) return candidate
+    var low = 0f
+    var high = 1f
+    repeat(maxSteps.coerceAtLeast(1)) {
+        val fraction = (low + high) / 2f
+        if (androidx.compose.ui.graphics.lerp(candidate, Color.Black, fraction).luminance() > .16f) {
+            low = fraction
+        } else {
+            high = fraction
+        }
+    }
+    return androidx.compose.ui.graphics.lerp(candidate, Color.Black, high)
 }
 
 @Composable
 fun rememberArtworkColors(url: String): ArtworkColors {
     val context = LocalContext.current
     val result by produceState(ArtworkColors(Color(0xFFECECF0), Color.Black), url) {
-        value = artworkColors[url] ?: ArtworkColors(Color(0xFFECECF0), Color.Black)
+        value = artworkColors.get(url) ?: ArtworkColors(Color(0xFFECECF0), Color.Black)
         if (url.isBlank()) return@produceState
-        artworkColors[url]?.let {
+        artworkColors.get(url)?.let {
             value = it
             return@produceState
         }
@@ -474,19 +489,15 @@ fun rememberArtworkColors(url: String): ArtworkColors {
                 // WCAG luminance threshold selects whichever of black/white has
                 // the higher contrast. Accent saturation is kept from the cover.
                 val dominant = Color(palette.dominantSwatch?.rgb ?: swatch.rgb)
-                var playerBg = androidx.compose.ui.graphics.lerp(dominant, Color(0xFF77717C), .6f)
-                while (playerBg.luminance() > .16f) {
-                    playerBg = androidx.compose.ui.graphics.lerp(playerBg, Color.Black, .08f)
-                }
                 ArtworkColors(
                     bg,
                     if (bg.luminance() > .179f) Color.Black else Color.White,
-                    playerBg
+                    boundedPlayerBackground(dominant)
                 )
             }.getOrNull()
         }
         if (extracted != null) {
-            artworkColors[url] = extracted
+            artworkColors.put(url, extracted)
             value = extracted
         }
     }

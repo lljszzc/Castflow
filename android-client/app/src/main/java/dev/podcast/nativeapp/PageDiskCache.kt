@@ -30,9 +30,9 @@ class PageDiskCache(context: Context) {
         }
     }
     companion object {
-        private fun item(i: PodcastItem) = JSONObject().put("id",i.id).put("type",i.type).put("title",i.title).put("author",i.author).put("artwork",i.artwork).put("description",i.description.take(12000)).put("duration",i.duration).put("url",i.url)
+        private fun item(i: PodcastItem) = JSONObject().put("id",i.id).put("type",i.type).put("title",i.title).put("author",i.author).put("artwork",i.artwork).put("description",i.description.take(12000)).put("duration",i.duration).put("url",i.url).put("showId",i.showId)
         private fun items(values: List<PodcastItem>) = JSONArray().apply { values.forEach { put(item(it)) } }
-        private fun decodeItems(a: JSONArray?): List<PodcastItem> = a?.items()?.map { PodcastItem(it.getString("id"),it.getString("type"),it.optString("title"),it.optString("author"),it.optString("artwork"),"",it.optString("description"),it.optLong("duration"),it.optString("url")) } ?: emptyList()
+        private fun decodeItems(a: JSONArray?): List<PodcastItem> = a?.items()?.map { PodcastItem(it.getString("id"),it.getString("type"),it.optString("title"),it.optString("author"),it.optString("artwork"),"",it.optString("description"),it.optLong("duration"),it.optString("url"),it.optString("showId")) } ?: emptyList()
         internal fun encode(p: CachedPage) = JSONObject().put("rows",items(p.rows)).put("warning",p.warning)
             .put("shelves",JSONArray().apply { p.shelves.forEach { put(JSONObject().put("id",it.id).put("title",it.title).put("items",items(it.items))) } })
             .put("categories",JSONArray().apply { p.categories.forEach { put(JSONObject().put("id",it.id).put("title",it.title).put("artwork",it.artwork).put("route",it.route).put("color",it.color)) } })

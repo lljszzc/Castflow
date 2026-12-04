@@ -6,7 +6,6 @@ import androidx.core.content.edit
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import android.webkit.CookieManager
 import androidx.media3.common.Player
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -19,37 +18,92 @@ import androidx.media3.session.MediaSessionService
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     companion object { var active: PlaybackService? = null; private set }
+    private data class QueueItemSnapshot(
+        val id: String,
+        val uri: String,
+        val title: String?,
+        val author: String?,
+        val artwork: String?
+    )
+    private data class QueueSnapshot(
+        val includeItems: Boolean,
+        val items: List<QueueItemSnapshot>,
+        val index: Int,
+        val position: Long
+    )
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private val sleep = Runnable { session?.player?.pause() }
     fun setSleep(minutes: Int) { handler.removeCallbacks(sleep); if (minutes > 0) handler.postDelayed(sleep, minutes * 60_000L) }
     private var session: MediaSession? = null
     private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncLock = Mutex()
-    private val progress by lazy { ProgressStore(this) }
-    private fun userToken() = CookieManager.getInstance().getCookie("https://podcasts.apple.com")?.split(';')?.map { it.trim() }?.firstOrNull { it.startsWith("media-user-token=") }?.substringAfter('=')
-    private val api by lazy { Api(::userToken) }
-    private fun saveQueue(includeItems: Boolean = false) {
-        val p = session?.player ?: return
-        getSharedPreferences("playback-queue", MODE_PRIVATE).edit {
-            if (includeItems) {
-                val items = JSONArray()
-                for(i in 0 until p.mediaItemCount) {
+    private val graph by lazy { CastflowGraph.get(this) }
+    private val progress by lazy { graph.progress }
+    private val api by lazy { graph.api }
+    private fun captureQueue(includeItems: Boolean): QueueSnapshot? {
+        val p = session?.player ?: return null
+        val items = if (includeItems) {
+            buildList {
+                for (i in 0 until p.mediaItemCount) {
                     val media = p.getMediaItemAt(i)
                     val uri = media.localConfiguration?.uri ?: continue
-                    items.put(JSONObject().put("id",media.mediaId).put("uri",uri.toString()).put("title",media.mediaMetadata.title).put("author",media.mediaMetadata.artist).put("artwork",media.mediaMetadata.artworkUri?.toString()))
+                    add(
+                        QueueItemSnapshot(
+                            media.mediaId,
+                            uri.toString(),
+                            media.mediaMetadata.title?.toString(),
+                            media.mediaMetadata.artist?.toString(),
+                            media.mediaMetadata.artworkUri?.toString()
+                        )
+                    )
+                }
+            }
+        } else {
+            emptyList()
+        }
+        return QueueSnapshot(
+            includeItems,
+            items,
+            p.currentMediaItemIndex.coerceAtLeast(0),
+            p.currentPosition.coerceAtLeast(0)
+        )
+    }
+    private fun writeQueue(snapshot: QueueSnapshot) {
+        getSharedPreferences("playback-queue", MODE_PRIVATE).edit {
+            if (snapshot.includeItems) {
+                val items = JSONArray()
+                snapshot.items.forEach { item ->
+                    items.put(
+                        JSONObject().put("id", item.id).put("uri", item.uri)
+                            .put("title", item.title).put("author", item.author).put("artwork", item.artwork)
+                    )
                 }
                 putString("items", items.toString())
             }
-            putInt("index",p.currentMediaItemIndex.coerceAtLeast(0)).putLong("position",p.currentPosition.coerceAtLeast(0))
+            putInt("index", snapshot.index).putLong("position", snapshot.position)
         }
     }
-    private fun checkpoint() {
-        saveQueue()
-        val player = session?.player ?: return
-        val id = player.currentMediaItem?.mediaId ?: return
-        if(!id.matches(Regex("\\d+")) || player.currentPosition <= 0) return
-        val value = progress.record(id, player.currentPosition, player.playbackState == Player.STATE_ENDED)
-        if(userToken() != null) syncScope.launch { syncLock.withLock { runCatching { progress.sync(id,value,api) } } }
+    private fun checkpoint(includeQueueItems: Boolean = false, bounded: Boolean = false): Job? {
+        val player = session?.player ?: return null
+        val queue = captureQueue(includeQueueItems)
+        val id = player.currentMediaItem?.mediaId?.takeIf { it.matches(Regex("\\d+")) }
+        val value = if (id != null && player.currentPosition > 0) {
+            progress.record(id, player.currentPosition, player.playbackState == Player.STATE_ENDED)
+        } else null
+        val signedIn = graph.mediaUserToken() != null
+        return syncScope.launch {
+            syncLock.withLock {
+                queue?.let { writeQueue(it) }
+                if (signedIn) {
+                    val sync = suspend {
+                        if (id != null && value != null) runCatching { progress.sync(id, value, api) }
+                        runCatching { progress.flushPending(api) }
+                        Unit
+                    }
+                    if (bounded) withTimeoutOrNull(5_000) { sync() } else sync()
+                }
+            }
+        }
     }
     private val tick = object : Runnable { override fun run() { if (session?.player?.isPlaying == true) { checkpoint(); handler.postDelayed(this, 15_000L) } } }
     override fun onCreate() {
@@ -74,8 +128,9 @@ class PlaybackService : MediaSessionService() {
             }
             if(restored.isNotEmpty()) { player.setMediaItems(restored,prefs.getInt("index",0).coerceIn(0,restored.lastIndex),prefs.getLong("position",0)); player.prepare() }
         }
+        if (graph.mediaUserToken() != null) syncScope.launch { syncLock.withLock { runCatching { progress.flushPending(api) } } }
         player.addListener(object : Player.Listener {
-            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) { saveQueue(includeItems = true) }
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) { checkpoint(includeQueueItems = true) }
             override fun onEvents(player: Player, events: Player.Events) {
                 val playingChanged = events.contains(Player.EVENT_IS_PLAYING_CHANGED)
                 if (playingChanged) {
@@ -88,5 +143,17 @@ class PlaybackService : MediaSessionService() {
         })
     }
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
-    override fun onDestroy() { checkpoint(); handler.removeCallbacks(tick); syncScope.cancel(); handler.removeCallbacks(sleep); active = null; session?.run { player.release(); release() }; super.onDestroy() }
+    override fun onDestroy() {
+        val finalCheckpoint = checkpoint(includeQueueItems = true, bounded = true)
+        handler.removeCallbacks(tick)
+        handler.removeCallbacks(sleep)
+        active = null
+        session?.run { player.release(); release() }
+        if (finalCheckpoint != null) {
+            finalCheckpoint.invokeOnCompletion { syncScope.cancel() }
+        } else {
+            syncScope.cancel()
+        }
+        super.onDestroy()
+    }
 }

@@ -225,4 +225,9 @@
     <string name="chart_shows">Top Shows</string>
     <string name="chart_episodes">Top Episodes</string>
     <string name="chart_subscribers">Top Subscriber Shows</string>
+    <string name="ui_182">Unable to connect to the service</string>
+    <string name="ui_183">GitHub request failed (%s)</string>
+    <string name="ui_184">GitHub download failed (%s)</string>
+    <string name="ui_185">The update package is invalid</string>
+    <string name="ui_186">The version is not valid SemVer</string>
 </resources>
