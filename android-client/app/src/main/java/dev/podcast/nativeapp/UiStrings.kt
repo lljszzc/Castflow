@@ -248,7 +248,91 @@ internal val uiStringMappings = listOf(
     "更新安装包版本未增加" to R.string.ui_185,
     "更新安装包版本名不一致" to R.string.ui_185,
     "更新安装包签名不一致" to R.string.ui_185,
-    "没有可安装的更新" to R.string.ui_168
+    "没有可安装的更新" to R.string.ui_168,
+    "字幕" to R.string.subtitle_title,
+    "收起字幕" to R.string.subtitle_collapse,
+    "原生字幕" to R.string.subtitle_native,
+    "端侧识别字幕" to R.string.subtitle_on_device,
+    "端侧字幕" to R.string.subtitle_on_device_title,
+    "原生字幕默认启用；端侧识别需下载模型，可能增加耗电" to R.string.subtitle_settings_summary,
+    "原生字幕默认启用；端侧识别使用 Moonshine 模型，可能增加耗电" to R.string.subtitle_settings_summary_moonshine,
+    "端侧识别语言" to R.string.subtitle_language,
+    "端侧识别模型" to R.string.subtitle_model,
+    "Moonshine 模型" to R.string.subtitle_moonshine_model,
+    "删除" to R.string.subtitle_delete,
+    "英语" to R.string.subtitle_english,
+    "德语" to R.string.subtitle_german,
+    "西班牙语" to R.string.subtitle_spanish,
+    "日语" to R.string.subtitle_japanese,
+    "普通话" to R.string.subtitle_mandarin,
+    "阿拉伯语" to R.string.subtitle_arabic,
+    "他加禄语" to R.string.subtitle_tagalog,
+    "越南语" to R.string.subtitle_vietnamese,
+    "模型规格" to R.string.subtitle_model_variant,
+    "Tiny · 更省电" to R.string.subtitle_variant_tiny,
+    "Small · 更准确" to R.string.subtitle_variant_small,
+    "下载中" to R.string.subtitle_downloading,
+    "正在载入字幕" to R.string.subtitle_loading,
+    "正在载入原生字幕" to R.string.subtitle_loading_native,
+    "正在准备字幕音频" to R.string.subtitle_preparing_audio,
+    "正在使用端侧模型识别字幕" to R.string.subtitle_recognizing,
+    "正在整理端侧字幕" to R.string.subtitle_finalizing,
+    "端侧模型正在识别" to R.string.subtitle_asr_running,
+    "使用端侧模型识别字幕" to R.string.subtitle_start_asr,
+    "端侧模型尚未下载" to R.string.subtitle_model_missing,
+    "端侧模型尚未下载，请在设置中下载" to R.string.subtitle_model_missing_settings,
+    "端侧字幕默认关闭，可在设置中开启并下载模型" to R.string.subtitle_disabled_hint,
+    "此单集未提供原生字幕" to R.string.subtitle_native_missing,
+    "原生字幕暂时不可用" to R.string.subtitle_native_unavailable,
+    "重试端侧识别" to R.string.subtitle_retry_asr,
+    "端侧字幕识别失败" to R.string.subtitle_asr_failed,
+    "端侧模型下载失败" to R.string.subtitle_model_download_failed,
+    "端侧模型下载中 %s" to R.string.subtitle_model_download_progress,
+    "已下载 · %s" to R.string.subtitle_model_downloaded,
+    "未下载 · %s" to R.string.subtitle_model_not_downloaded,
+    "端侧模型下载失败（%s）" to R.string.subtitle_model_download_code,
+    "原生字幕请求失败（%s）" to R.string.subtitle_native_request_code,
+    "端侧字幕音频下载失败（%s）" to R.string.subtitle_audio_download_code,
+    "端侧模型删除失败" to R.string.subtitle_model_delete_failed,
+    "端侧模型正在使用" to R.string.subtitle_model_in_use,
+    "端侧模型文件不完整" to R.string.subtitle_model_corrupt,
+    "端侧模型地址不安全" to R.string.subtitle_model_unsafe_url,
+    "端侧模型重定向过多" to R.string.subtitle_model_redirect,
+    "端侧模型文件过大" to R.string.subtitle_model_too_large,
+    "端侧模型大小不一致" to R.string.subtitle_model_size_mismatch,
+    "端侧模型校验失败" to R.string.subtitle_model_checksum,
+    "端侧模型压缩包无效" to R.string.subtitle_model_invalid_zip,
+    "端侧模型未识别到可显示的字幕" to R.string.subtitle_asr_empty,
+    "正在使用 Moonshine 识别字幕" to R.string.subtitle_recognizing,
+    "Moonshine 正在识别" to R.string.subtitle_asr_running,
+    "Moonshine 模型尚未下载，请在设置中下载" to R.string.subtitle_model_missing_settings,
+    "端侧字幕默认关闭，可在设置中开启并下载 Moonshine 模型" to R.string.subtitle_disabled_hint,
+    "Moonshine 未识别到可显示的字幕" to R.string.subtitle_asr_empty,
+    "Moonshine 模型文件不完整" to R.string.subtitle_model_corrupt,
+    "Moonshine 无法读取音频轨道" to R.string.subtitle_audio_track,
+    "未下载" to R.string.subtitle_model_not_ready,
+    "本单集未提供可下载的安全音频" to R.string.subtitle_audio_unavailable,
+    "端侧字幕音频地址不安全" to R.string.subtitle_audio_unsafe_url,
+    "端侧字幕音频重定向过多" to R.string.subtitle_audio_redirect,
+    "端侧字幕音频连接中断，请重试" to R.string.subtitle_audio_interrupted,
+    "端侧字幕音频连接提前结束" to R.string.subtitle_audio_interrupted,
+    "端侧字幕音频范围无效" to R.string.subtitle_audio_range,
+    "端侧字幕音频缓存写入失败" to R.string.subtitle_audio_cache,
+    "端侧字幕音频帧过大" to R.string.subtitle_audio_too_large,
+    "端侧字幕音频过大" to R.string.subtitle_audio_too_large,
+    "端侧字幕无法读取音频轨道" to R.string.subtitle_audio_track,
+    "端侧字幕音频格式无效" to R.string.subtitle_audio_invalid,
+    "端侧字幕 PCM 数据无效" to R.string.subtitle_pcm_invalid,
+    "端侧字幕 PCM 声道数据不完整" to R.string.subtitle_pcm_channel,
+    "端侧字幕 PCM 转换已结束" to R.string.subtitle_pcm_finished,
+    "原生字幕地址无效" to R.string.subtitle_native_invalid_url,
+    "原生字幕地址不安全" to R.string.subtitle_native_unsafe_url,
+    "原生字幕重定向过多" to R.string.subtitle_native_redirect,
+    "原生字幕文件过大" to R.string.subtitle_native_too_large,
+    "前往字幕播放页" to R.string.subtitle_player_open,
+    "返回大图标播放页" to R.string.subtitle_player_close,
+    "清除搜索" to R.string.search_clear,
+    "正在连接字幕音频" to R.string.subtitle_audio_connecting
 )
 private val labels by lazy { uiStringMappings.toMap() }
 private val canonicalLabels by lazy { labels.entries.associate { editorialTitle(it.key) to it.value } }
@@ -259,10 +343,20 @@ private val labelPatterns = listOf(
     "暂未载入：" to "暂未载入：%s",
     "正在下载更新 " to "正在下载更新 %s",
     "版本 " to "版本 %s",
-    "已登录 · 地区 " to "已登录 · 地区 %s"
+    "已登录 · 地区 " to "已登录 · 地区 %s",
+    "端侧模型下载中 " to "端侧模型下载中 %s",
+    "已下载 · " to "已下载 · %s",
+    "未下载 · " to "未下载 · %s",
+    "端侧模型下载失败（" to "端侧模型下载失败（%s）",
+    "原生字幕请求失败（" to "原生字幕请求失败（%s）",
+    "端侧字幕音频下载失败（" to "端侧字幕音频下载失败（%s）"
 )
 fun uiText(text: String, context: Context): String {
     (labels[text] ?: canonicalLabels[editorialTitle(text)])?.let { return context.getString(it) }
+    if(text.startsWith("端侧字幕音频下载不完整（") && text.endsWith(" 字节）")) {
+        val parts = text.removePrefix("端侧字幕音频下载不完整（").removeSuffix(" 字节）").split(" / ", limit = 2)
+        if(parts.size == 2) return context.getString(R.string.subtitle_audio_incomplete, parts[0], parts[1])
+    }
     labelPatterns.forEach { (prefix,template) -> if(text.startsWith(prefix)) {
         val tail = text.removePrefix(prefix)
         return context.getString(labels.getValue(template), if(prefix == "暂未载入：") tail.split("、").joinToString(", ") { uiText(it,context) } else tail)
@@ -278,6 +372,7 @@ internal fun uiStringResource(text: String): Int? =
     labels[text] ?: canonicalLabels[editorialTitle(text)]
 internal fun hasUiStringMapping(text: String): Boolean =
     uiStringResource(text) != null ||
+        (text.startsWith("端侧字幕音频下载不完整（") && text.endsWith(" 字节）")) ||
         labelPatterns.any { (prefix, _) -> text.startsWith(prefix) } ||
         text.endsWith(" 分钟后暂停") ||
         text.endsWith(" 分钟") ||

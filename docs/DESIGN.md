@@ -10,13 +10,19 @@ Appearance follows the system by default. Settings also allows a manual light, d
 
 Tabs own separate lazy-list state, and page content is gated by its navigation key so a new tab cannot inherit the previous tab's rows or scroll offset. Tab changes avoid vertical translation; deeper show/category layers retain a short settle.
 
-The search field stays in the fixed top layer. Once the measured Search page title scrolls out of view, it morphs with the same spring used by the compact bottom dock into a shorter pill aligned with the top-right menu; scrolling back to the title restores the full-width field.
+Home and Discover shelves size cards relative to the available content width. Common phone widths reveal the first portion of a third card without cutting either of the first two; the card width remains bounded so long localized titles still fit. Search shows and episodes use a BottomDock-matched standard glass capsule (`32.dp` corner radius) with a sliding selection pill and accent text, placed tightly below the search field in the fixed top layer. A category change starts a fresh page motion and scroll position.
+
+Search text is local input until the keyboard Search/Enter action or an explicit submit. Typing does not issue a request or replace the currently submitted result.
+
+The search field stays in the fixed top layer using the same standard glass capsule (`32.dp` corner radius) as the bottom dock. Its vertical travel and compacting track list scroll 1:1 with the Search page title while clearing the top-right menu horizontally first, and return smoothly to full size when scrolled back to the top.
 
 Page-depth changes use a restrained fade and vertical settle, including search categories, show details, Home and Discovery. Main scrolling surfaces draw edge to edge behind the transparent status bar; keep the initial safe top as scrolling content padding instead of a fixed white inset.
 
 Update settings use the same muted grouped cards and compact switches as the rest of Settings. Update checks, release notes and failures use SoftSheet glass surfaces, project accent progress styling and full-width soft actions rather than stock Material dialogs. Release-note text remains publisher-provided and scrolls independently when long.
 
 Long full-player titles stay at two lines when they fit. Overflow titles use a one-line slow marquee instead of permanently hiding the remainder. Artwork responds to playback state with a restrained center-anchored scale, and the title/action row uses optical rather than equal-gap centering.
+
+The full-player subtitle mode keeps publisher text in its original language. It is the same player surface, not an overlay: artwork scales and moves from the centered hero position into a compact upper-left identity row while the title, actions, reading surface and controls settle into subtitle geometry. The leftmost footer subtitle button toggles both directions. The reading surface uses a compact serif hierarchy with stable row heights, animates emphasis between cues, keeps the active line near an upper-middle reading anchor, and follows playback with a short distance-aware scroll unless the user is dragging. It treats tapping a cue as an explicit seek. Native RSS transcripts are the default source; on-device recognition is a separate opt-in model and never starts without user enablement or a manual action.
 
 Read RoundedCorner radii and navigation/safe-drawing insets; keep bottom controls away from large physical corners even with a hidden gesture indicator. Status-bar appearance must observe actual layer coverage, with Compose state read during composition or snapshotFlow. Do not read animation state only inside SideEffect and assume it triggers recomposition.
 

@@ -104,6 +104,10 @@ internal fun playerDepthProgress(progress: Float): Float {
 internal fun playerGlassProgress(progress: Float): Float =
     1f - playerDepthProgress((progress.coerceIn(0f, 1f) / .6f).coerceIn(0f, 1f))
 
+/** Opaque player color used before the live glass shell takes over. */
+internal fun playerSurfaceTintAlpha(progress: Float): Float =
+    playerDepthProgress(((progress.coerceIn(0f, 1f) - .3f) / .6f).coerceIn(0f, 1f))
+
 internal fun miniPlayerShellAlpha(progress: Float): Float =
     1f - playerDepthProgress((progress.coerceIn(0f, 1f) / .035f).coerceIn(0f, 1f))
 

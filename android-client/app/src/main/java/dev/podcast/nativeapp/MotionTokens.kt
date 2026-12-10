@@ -1,5 +1,6 @@
 package dev.podcast.nativeapp
 import androidx.compose.animation.core.*
+import kotlin.math.roundToInt
 
 // App tuning, not claimed as official Xiaomi timing constants.
 object MotionTokens {
@@ -31,6 +32,32 @@ object MotionTokens {
     const val pressedScale = .97f
 }
 
+internal fun searchFieldMorphProgress(
+    firstVisibleItemIndex: Int,
+    firstVisibleItemOffset: Int,
+    collapseDistancePx: Float
+): Float {
+    if (firstVisibleItemIndex > 0) return 1f
+    if (collapseDistancePx <= 0f) return 0f
+    return (firstVisibleItemOffset.coerceAtLeast(0) / collapseDistancePx).coerceIn(0f, 1f)
+}
+
+internal fun searchFieldHorizontalProgress(morphProgress: Float): Float {
+    val t = (morphProgress.coerceIn(0f, 1f) / .28f).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+internal fun searchCategoryInitialScrollOffset(
+    previousQuery: String,
+    nextQuery: String,
+    previousHeaderOffsetPx: Int,
+    collapseDistancePx: Float
+): Int {
+    if (previousQuery.isBlank() || previousQuery != nextQuery) return 0
+    val maxOffset = collapseDistancePx.roundToInt().coerceAtLeast(0)
+    return previousHeaderOffsetPx.coerceIn(0, maxOffset)
+}
+
 internal fun searchFieldCollapsed(
     firstVisibleItemIndex: Int,
     firstVisibleItemOffset: Int,
@@ -42,7 +69,8 @@ internal data class NavigationMotionKey(
     val tab: String,
     val section: String,
     val categoryId: String?,
-    val detailId: String?
+    val detailId: String?,
+    val searchCategory: String? = null
 )
 
 /**

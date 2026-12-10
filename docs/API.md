@@ -23,6 +23,13 @@ Pagination may expose multiple next links; preserve pending cursors. Write paths
 
 Editorial detail routes require web context. A grouping detail such as `/v1/editorial/{storefront}/groupings/{id}` returns 400 unless `platform=web` and a content language are supplied. Preserve the same context when normalizing cached category routes.
 
+Podcast transcript entities require media permissions unavailable to the public web
+bearer, so the app does not request Apple's protected transcript relationship.
+Episode responses are extended with the public `feedUrl`; the app then resolves
+Podcasting 2.0 `<podcast:transcript>` entries from that RSS feed. Supported timed
+formats are WebVTT, SubRip, PodcastIndex JSON and TTML. Plain text or unsynchronized
+documents are not presented as timed subtitles.
+
 Tests do not prove future endpoint availability. Revalidate changes with an authorized account without checking responses or tokens into git.
 
 ## GitHub Releases update contract

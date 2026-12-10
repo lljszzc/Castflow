@@ -21,6 +21,8 @@ data class CastflowUiState(
     val tab: String = "主页",
     val section: String = "概览",
     val query: String = "",
+    val submittedQuery: String = "",
+    val searchCategory: String = "节目",
     val detail: PodcastItem? = null,
     val browseCategory: BrowseCategory? = null,
     val rows: List<PodcastItem> = emptyList(),
@@ -42,6 +44,7 @@ class CastflowViewModel(application: Application) : AndroidViewModel(application
     val downloads get() = graph.downloads
     val progress get() = graph.progress
     val libraryPreferences get() = graph.libraryPreferences
+    val subtitles get() = graph.subtitles
 
     private val _state = MutableStateFlow(
         CastflowUiState(signedIn = graph.mediaUserToken() != null)
@@ -86,6 +89,7 @@ class CastflowViewModel(application: Application) : AndroidViewModel(application
                 detail = null,
                 browseCategory = null,
                 query = "",
+                submittedQuery = "",
                 error = null
             )
         }
@@ -112,8 +116,39 @@ class CastflowViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun updateQuery(query: String) {
-        _state.update { it.copy(query = query, browseCategory = null) }
-        requestLoad(searchDelay = true)
+        loadJob?.cancel()
+        loadGeneration++
+        val showLanding = query.isBlank()
+        _state.update { searchInputChanged(it, query) }
+        if (showLanding) requestLoad()
+    }
+
+    fun submitSearch() {
+        val submitted = _state.value.query.trim()
+        if (submitted.isBlank() &&
+            _state.value.submittedQuery.isBlank() &&
+            _state.value.categories.isNotEmpty()
+        ) {
+            return
+        }
+        _state.update { searchSubmitted(it, submitted) }
+        requestLoad()
+    }
+
+    fun selectSearchCategory(category: String) {
+        if (category !in setOf("节目", "单集")) return
+        if (_state.value.searchCategory == category) return
+        _state.update {
+            it.copy(
+                searchCategory = category,
+                rows = emptyList(),
+                shelves = emptyList(),
+                cursors = emptyList(),
+                hasMore = false,
+                error = null
+            )
+        }
+        requestLoad()
     }
 
     fun openDetail(item: PodcastItem) {
@@ -240,19 +275,26 @@ class CastflowViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private fun requestLoad(searchDelay: Boolean = false) {
+    private fun requestLoad() {
         loadJob?.cancel()
         val generation = ++loadGeneration
         loadJob = viewModelScope.launch {
-            if (searchDelay && _state.value.tab == "搜索" && _state.value.query.isNotBlank()) delay(350)
             if (generation == loadGeneration) loadPage(generation)
         }
     }
 
     private suspend fun loadPage(generation: Int) {
         val snapshot = _state.value
-        val pageRoot = "${contentLanguage()}/${snapshot.tab}/${snapshot.section}/${snapshot.detail?.id}/${snapshot.browseCategory?.id}"
-        val pageKey = "$pageRoot/${snapshot.query}"
+        val pageRoot = pageRootKey(
+            language = contentLanguage(),
+            tab = snapshot.tab,
+            section = snapshot.section,
+            detailId = snapshot.detail?.id,
+            browseCategoryId = snapshot.browseCategory?.id,
+            searchCategory = snapshot.searchCategory,
+            submittedQuery = snapshot.submittedQuery
+        )
+        val pageKey = pageKey(pageRoot, snapshot.tab, snapshot.query, snapshot.submittedQuery)
         val force = handledRefresh != snapshot.refreshVersion
         val account = graph.mediaUserToken()
         if (PageMemory.validate(account)) {
@@ -321,8 +363,8 @@ class CastflowViewModel(application: Application) : AndroidViewModel(application
                     shelves = editorial
                     warning = api.homeFailures.joinToString("、")
                 }
-                snapshot.tab == "搜索" && snapshot.query.isBlank() -> categories = api.categories()
-                snapshot.tab == "搜索" -> api.search(snapshot.query).also {
+                snapshot.tab == "搜索" && snapshot.submittedQuery.isBlank() -> categories = api.categories()
+                snapshot.tab == "搜索" -> api.search(snapshot.submittedQuery, snapshot.searchCategory).also {
                     rows = it.items
                     cursors = it.cursors
                 }
@@ -397,3 +439,54 @@ class CastflowViewModel(application: Application) : AndroidViewModel(application
         }
     }
 }
+
+internal fun searchInputChanged(state: CastflowUiState, query: String): CastflowUiState =
+    state.copy(
+        query = query,
+        submittedQuery = "",
+        browseCategory = null,
+        rows = emptyList(),
+        shelves = emptyList(),
+        cursors = emptyList(),
+        hasMore = false,
+        error = null
+    )
+
+internal fun searchSubmitted(state: CastflowUiState, submitted: String): CastflowUiState =
+    state.copy(
+        query = submitted,
+        submittedQuery = submitted,
+        rows = emptyList(),
+        shelves = emptyList(),
+        cursors = emptyList(),
+        hasMore = false,
+        error = null
+    )
+
+internal fun pageRootKey(
+    language: String,
+    tab: String,
+    section: String,
+    detailId: String?,
+    browseCategoryId: String?,
+    searchCategory: String,
+    submittedQuery: String
+): String {
+    val base = "$language/$tab/$section/$detailId/$browseCategoryId"
+    return if (tab == "搜索" &&
+        submittedQuery.isNotBlank() &&
+        detailId == null &&
+        browseCategoryId == null
+    ) {
+        "$base/$searchCategory"
+    } else {
+        base
+    }
+}
+
+internal fun pageKey(
+    pageRoot: String,
+    tab: String,
+    query: String,
+    submittedQuery: String
+): String = "$pageRoot/${if (tab == "搜索") submittedQuery else query}"

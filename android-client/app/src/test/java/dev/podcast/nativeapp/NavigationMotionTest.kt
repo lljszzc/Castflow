@@ -40,6 +40,12 @@ class NavigationMotionTest {
         org.junit.Assert.assertTrue(canReusePageContent(loaded, next, root))
     }
 
+    @Test fun searchCategoryChangesResetThePageMotionAndScrollState() {
+        val shows = NavigationMotionKey("搜索", "概览", null, null, "节目")
+        val episodes = NavigationMotionKey("搜索", "概览", null, null, "单集")
+        assertNotEquals(shows, episodes)
+    }
+
     @Test fun sourceRectScalesAroundTheViewportCenter() {
         val source = Rect(100f, 1800f, 900f, 1900f)
         val scaled = scaleRectAboutCenter(source, .94f, Size(1000f, 2000f))
@@ -124,6 +130,10 @@ class NavigationMotionTest {
         assertEquals(.5f, playerGlassProgress(.3f), .001f)
         assertEquals(0f, playerGlassProgress(.6f), .001f)
         assertEquals(0f, playerGlassProgress(1f), .001f)
+        assertEquals(0f, playerSurfaceTintAlpha(.3f), .001f)
+        assertEquals(.5f, playerSurfaceTintAlpha(.6f), .001f)
+        assertEquals(1f, playerSurfaceTintAlpha(.9f), .001f)
+        assertEquals(1f, playerSurfaceTintAlpha(1f), .001f)
         assertEquals(1f, miniPlayerShellAlpha(0f), .001f)
         assertEquals(0f, miniPlayerShellAlpha(.035f), .001f)
         assertEquals(1f, playerDockRevealProgress(0f), .001f)

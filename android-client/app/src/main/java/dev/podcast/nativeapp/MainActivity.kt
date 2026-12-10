@@ -29,6 +29,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
@@ -47,12 +49,14 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.lerp
@@ -60,6 +64,7 @@ import androidx.compose.ui.input.nestedscroll.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.sign
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -197,6 +202,8 @@ class MainActivity : ComponentActivity() {
     var updateDialog by remember { mutableStateOf(false) }
     var updateGlassState by remember { mutableStateOf<HazeState?>(null) }
     val query = uiState.query
+    val submittedQuery = uiState.submittedQuery
+    val searchCategory = uiState.searchCategory
     val detail = uiState.detail
     var episodeInfo by remember { mutableStateOf<PodcastItem?>(null) }
     val rows = uiState.rows
@@ -281,9 +288,28 @@ class MainActivity : ComponentActivity() {
     val bg by animateColorAsState(if (usesArtworkPage) detailColors.background else colors.background, label = "coverBackground")
     val ink = if (usesArtworkPage) detailColors.foreground else colors.text
     val secondaryInk = if (usesArtworkPage) detailColors.secondary else colors.secondaryText
-    val pageMotionKey = NavigationMotionKey(tab, section, browseCategory?.id, detail?.id)
-    val pageRootKey = "${contentLanguage()}/$tab/$section/${detail?.id}/${browseCategory?.id}"
-    val pageKey = "$pageRootKey/$query"
+    val pageMotionKey = NavigationMotionKey(
+        tab,
+        section,
+        browseCategory?.id,
+        detail?.id,
+        searchCategory.takeIf {
+            tab == "搜索" &&
+                submittedQuery.isNotBlank() &&
+                detail == null &&
+                browseCategory == null
+        }
+    )
+    val pageRootKey = pageRootKey(
+        language = contentLanguage(),
+        tab = tab,
+        section = section,
+        detailId = detail?.id,
+        browseCategoryId = browseCategory?.id,
+        searchCategory = searchCategory,
+        submittedQuery = submittedQuery
+    )
+    val pageKey = pageKey(pageRootKey, tab, query, submittedQuery)
     val searchRoot = if (tab == "搜索" && detail == null && browseCategory == null) pageRootKey else null
     val pageRows = rows
     val pageShelves = shelves
@@ -381,31 +407,81 @@ class MainActivity : ComponentActivity() {
         bottomBar = {
             Spacer(Modifier.height(dockReservedHeight))
         }) { padding ->
+        val density = LocalDensity.current
+        var searchTitleHeightPx by remember { mutableFloatStateOf(0f) }
+        val searchTitleBottomDp = maxOf(70.dp, with(density) { searchTitleHeightPx.toDp() })
+        val searchExpandedTop = statusBarTop + searchTitleBottomDp + 12.dp
+        val searchCompactTop = statusBarTop + 28.dp
+        val searchCollapseDistancePx = with(density) { (searchExpandedTop - searchCompactTop).toPx() }
+        val showSearchCategories = searchRoot != null && submittedQuery.isNotBlank()
+        val searchMorphAnim = remember { androidx.compose.animation.core.Animatable(0f) }
+        var searchHeaderOffsetPx by remember { mutableIntStateOf(0) }
+        var lastSearchSubmittedQuery by remember { mutableStateOf("") }
+        var pendingCategorySwitchAnimation by remember { mutableStateOf(false) }
+        val carriedSearchOffsetPx = remember(pageMotionKey) {
+            val offset = if (showSearchCategories) {
+                searchCategoryInitialScrollOffset(
+                    previousQuery = lastSearchSubmittedQuery,
+                    nextQuery = submittedQuery,
+                    previousHeaderOffsetPx = searchHeaderOffsetPx,
+                    collapseDistancePx = searchCollapseDistancePx
+                )
+            } else {
+                0
+            }
+            pendingCategorySwitchAnimation = showSearchCategories && lastSearchSubmittedQuery == submittedQuery
+            lastSearchSubmittedQuery = if (showSearchCategories) submittedQuery else ""
+            offset
+        }
+        val searchMorph = if (searchRoot != null) searchMorphAnim.value else 0f
+        val chartSectionIndicator by animateFloatAsState(
+            targetValue = listOf("节目", "单集", "订阅节目").indexOf(section).coerceAtLeast(0).toFloat(),
+            animationSpec = spring(1f, 420f),
+            label = "chartSegmentSelection"
+        )
+        Box(Modifier.fillMaxSize()) {
         key(pageMotionKey) {
         val pageMotion = remember { androidx.compose.animation.core.Animatable(0f) }
         LaunchedEffect(Unit) { pageMotion.animateTo(1f, MotionTokens.page()) }
-        val savedPosition = PageMemory.positions[pageKey]
-        val pageListState = rememberLazyListState(savedPosition?.first ?: 0, savedPosition?.second ?: 0)
-        var searchTitleHeightPx by remember { mutableFloatStateOf(0f) }
-        val searchCollapsed by remember(pageListState, searchTitleHeightPx, searchRoot) {
-            derivedStateOf {
-                searchRoot != null && searchFieldCollapsed(
-                    firstVisibleItemIndex = pageListState.firstVisibleItemIndex,
-                    firstVisibleItemOffset = pageListState.firstVisibleItemScrollOffset,
-                    titleHeightPx = searchTitleHeightPx
-                )
+        val savedPosition = if (showSearchCategories) null else PageMemory.positions[pageKey]
+        val pageListState = rememberLazyListState(
+            savedPosition?.first ?: 0,
+            savedPosition?.second ?: carriedSearchOffsetPx
+        )
+        LaunchedEffect(pageListState, searchCollapseDistancePx, searchRoot) {
+            if (searchRoot == null) {
+                searchHeaderOffsetPx = 0
+                searchMorphAnim.snapTo(0f)
+                return@LaunchedEffect
+            }
+            snapshotFlow {
+                val index = pageListState.firstVisibleItemIndex
+                val offset = pageListState.firstVisibleItemScrollOffset
+                val maxOffset = searchCollapseDistancePx.roundToInt().coerceAtLeast(0)
+                val headerOffset = if (index > 0) maxOffset else offset.coerceIn(0, maxOffset)
+                val progress = searchFieldMorphProgress(index, offset, searchCollapseDistancePx)
+                headerOffset to progress
+            }.collect { (headerOffset, target) ->
+                searchHeaderOffsetPx = headerOffset
+                if (pendingCategorySwitchAnimation) {
+                    pendingCategorySwitchAnimation = false
+                    if (abs(searchMorphAnim.value - target) > .01f) {
+                        searchMorphAnim.animateTo(target, spring(1f, 420f))
+                    } else {
+                        searchMorphAnim.snapTo(target)
+                    }
+                } else {
+                    searchMorphAnim.snapTo(target)
+                }
             }
         }
-        val searchMorph by animateFloatAsState(
-            targetValue = if (searchCollapsed) 1f else 0f,
-            animationSpec = MotionTokens.dockMorph(),
-            label = "searchMorph"
-        )
         val currentPageKey by rememberUpdatedState(pageKey)
         DisposableEffect(pageListState, pageMotionKey) {
             onDispose {
-                PageMemory.positions[currentPageKey] =
-                    pageListState.firstVisibleItemIndex to pageListState.firstVisibleItemScrollOffset
+                if (!showSearchCategories) {
+                    PageMemory.positions[currentPageKey] =
+                        pageListState.firstVisibleItemIndex to pageListState.firstVisibleItemScrollOffset
+                }
             }
         }
         val scrollIntent = remember(pageListState, gestureThreshold) { object : NestedScrollConnection {
@@ -423,7 +499,6 @@ class MainActivity : ComponentActivity() {
                 return Offset.Zero
             }
         } }
-        Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().graphicsLayer {
             val progress = pageMotion.value
             alpha = .86f + .14f * progress
@@ -435,14 +510,21 @@ class MainActivity : ComponentActivity() {
                     showBack = browseCategory != null || detail != null || tab == "排行榜" || (tab == "资料库" && section != "概览"),
                     onBack = viewModel::back,
                     modifier = Modifier
-                        .graphicsLayer { alpha = .86f + .14f * pageMotion.value }
+                        .graphicsLayer {
+                            val titleFade = if (searchRoot != null) (1f - searchMorph * 1.15f).coerceIn(0f, 1f) else 1f
+                            alpha = (.86f + .14f * pageMotion.value) * titleFade
+                        }
                         .onGloballyPositioned {
-                            if (searchRoot != null) searchTitleHeightPx = it.size.height.toFloat()
+                            if (searchRoot != null && it.size.height > 0) {
+                                searchTitleHeightPx = it.size.height.toFloat()
+                            }
                         }
                 )
             }
             if (searchRoot != null) {
-                item(key = "fixed-search-space") { Spacer(Modifier.height(76.dp)) }
+                item(key = "fixed-search-space") {
+                    Spacer(Modifier.height(if (showSearchCategories) 106.dp else 50.dp))
+                }
             }
             if (detail != null) item { val show = detail ?: return@item; Column(verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 AsyncImage(show.artwork, show.title, Modifier.fillMaxWidth(.72f).aspectRatio(1f).clip(RoundedCornerShape(18.dp)))
@@ -458,19 +540,24 @@ class MainActivity : ComponentActivity() {
                 Row { SoftTextButton(onClick = { update(show, false) }) { LocalizedText("取消关注", color = ink) }; SoftTextButton(onClick = { expanded = !expanded }) { LocalizedText(if(expanded) "收起简介" else "更多", color = ink) } }
                 LocalizedText("单集", Modifier.align(Alignment.Start), fontSize = 24.sp, fontWeight = FontWeight.Bold)
             } }
-            if (tab == "排行榜" && detail == null) item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("节目", "单集", "订阅节目").forEach { label -> SoftTextButton(onClick = { viewModel.selectSection(label) }, modifier = Modifier.background(if(section == label) colors.accentContainer else Color.Transparent,RoundedCornerShape(22.dp))) { LocalizedText(label,fontWeight = if(section == label) FontWeight.SemiBold else FontWeight.Normal) } }
-            } }
+            if (tab == "排行榜" && detail == null) item {
+                SoftSegmentedControl(
+                    labels = listOf("节目", "单集", "订阅节目"),
+                    selected = section,
+                    onSelected = viewModel::selectSection,
+                    indicatorProgress = chartSectionIndicator
+                )
+            }
             if(tab == "主页" && detail == null && pageHomeWarning.isNotBlank()) item { LocalizedText("暂未载入：$pageHomeWarning",color = colors.secondaryText,fontSize = 13.sp); SoftTextButton(onClick = viewModel::refresh) { LocalizedText("重试") } }
             if (tab == "新发现" && detail == null && pageShelves.isEmpty()) item { LocalizedText("编辑精选", fontSize = 22.sp, fontWeight = FontWeight.Bold) }
             if (pageLoading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             pageError?.let { message -> item { LocalizedText(message, color = MaterialTheme.colorScheme.error); SoftTextButton(onClick = viewModel::refresh) { LocalizedText("重试") } } }
-            if (!pageLoading && pageRows.isEmpty() && pageShelves.isEmpty() && pageError == null && !(tab == "搜索" && query.isBlank() && pageCategories.isNotEmpty())) item { Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (!pageLoading && pageRows.isEmpty() && pageShelves.isEmpty() && pageError == null && !(tab == "搜索" && submittedQuery.isBlank() && pageCategories.isNotEmpty())) item { Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 LocalizedIcon(Icons.Rounded.Headphones, null, Modifier.size(54.dp), tint = colors.secondaryText)
                 LocalizedText(when { tab == "资料库" && section != "下载" && !signedIn -> "登录后查看你的 Apple 播客资料库"; tab == "搜索" -> "搜索你感兴趣的声音"; else -> "这里暂时没有内容" }, Modifier.padding(top = 16.dp))
                 if (!signedIn && tab == "资料库" && section != "下载") SoftFilledButton(onClick = { auth = true }) { LocalizedText("登录") }
             } }
-            if(tab == "搜索" && query.isBlank() && browseCategory == null && detail == null) {
+            if(tab == "搜索" && submittedQuery.isBlank() && browseCategory == null && detail == null) {
                 item { LocalizedText("浏览分类",fontSize = 24.sp,fontWeight = FontWeight.Bold) }
                 items(pageCategories.chunked(2)) { group -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     group.forEach { category -> Box(Modifier.weight(1f).height(90.dp).clip(RoundedCornerShape(16.dp)).background(Color(category.color)).glassTap { viewModel.openCategory(category) }) {
@@ -490,12 +577,15 @@ class MainActivity : ComponentActivity() {
                             LocalizedIcon(Icons.Rounded.ChevronRight, null)
                         }
                     }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        items(shelf.items, key = { it.id }) { entry -> Column(Modifier.width(155.dp).glassTap { if(entry.type == "podcasts") viewModel.openDetail(entry) else episodeInfo = entry }) {
-                            AsyncImage(entry.artwork,entry.title,Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)))
-                            androidx.compose.material3.Text(entry.title,Modifier.padding(top = 8.dp), maxLines = 2,overflow = TextOverflow.Ellipsis)
-                            androidx.compose.material3.Text(entry.author,maxLines = 1,overflow = TextOverflow.Ellipsis,color = colors.secondaryText,fontSize = 13.sp)
-                        } }
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val cardWidth = shelfCardWidth(maxWidth)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(shelf.items, key = { it.id }) { entry -> Column(Modifier.width(cardWidth).glassTap { if(entry.type == "podcasts") viewModel.openDetail(entry) else episodeInfo = entry }) {
+                                AsyncImage(entry.artwork,entry.title,Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)))
+                                androidx.compose.material3.Text(entry.title,Modifier.padding(top = 8.dp), maxLines = 2,overflow = TextOverflow.Ellipsis)
+                                androidx.compose.material3.Text(entry.author,maxLines = 1,overflow = TextOverflow.Ellipsis,color = colors.secondaryText,fontSize = 13.sp)
+                            } }
+                        }
                     }
                 } }
             } else if(tab == "资料库" && section == "概览" && detail == null) {
@@ -543,23 +633,45 @@ class MainActivity : ComponentActivity() {
             bg,
             Modifier.align(Alignment.TopCenter).zIndex(1f)
         )
+        }
         if (searchRoot != null) {
             GlassSearchField(
                 query = query,
                 onQueryChange = viewModel::updateQuery,
-                statusBarTop = statusBarTop,
+                onSearch = viewModel::submitSearch,
+                expandedTop = searchExpandedTop,
+                compactTop = searchCompactTop,
                 compactProgress = searchMorph,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .zIndex(2f)
             )
+            if (showSearchCategories) {
+                val searchFieldTop = lerp(searchExpandedTop, searchCompactTop, searchMorph)
+                val searchFieldHeight = lerp(56.dp, 40.dp, searchMorph)
+                val segmentHeight = lerp(46.dp, 42.dp, searchMorph)
+                SoftSegmentedControl(
+                    labels = listOf("节目", "单集"),
+                    selected = searchCategory,
+                    onSelected = viewModel::selectSearchCategory,
+                    glass = true,
+                    height = segmentHeight,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(
+                            start = 22.dp,
+                            top = searchFieldTop + searchFieldHeight + 10.dp,
+                            end = 22.dp
+                        )
+                        .zIndex(2f)
+                )
+            }
         }
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(top = statusBarTop + 24.dp, end = 22.dp)
                 .zIndex(2f)
-                .graphicsLayer { alpha = .86f + .14f * pageMotion.value }
         ) {
             MoreMenuButton(
                 onClick = { menu = true },
@@ -579,7 +691,6 @@ class MainActivity : ComponentActivity() {
                     onDismiss = { menu = false }
                 )
             }
-        }
         }
         }
     }
@@ -642,6 +753,7 @@ class MainActivity : ComponentActivity() {
             signedIn = signedIn,
             preferences = libraryPreferences,
             player = player,
+            subtitles = viewModel.subtitles,
             autoCheckUpdatesEnabled = autoCheckUpdates,
             onAutoCheckUpdatesChanged = {
                 autoCheckUpdates = it
@@ -670,7 +782,7 @@ class MainActivity : ComponentActivity() {
             auth = false
         }
     }) }
-    if(fullPlayer) (pendingPlayback ?: current)?.let { displayed -> FullPlayer(displayed, playing, playbackLoading, player,
+    if(fullPlayer) (pendingPlayback ?: current)?.let { displayed -> FullPlayer(displayed, playing, playbackLoading, player, viewModel.subtitles,
         expandProgress = playerExpandProgress,
         sourceBounds = miniPlayerBounds,
         sourceCoverBounds = miniPlayerCoverBounds,
@@ -737,19 +849,95 @@ private fun CastflowSystemBars(
 }
 
 @Composable
+private fun SoftSegmentedControl(
+    labels: List<String>,
+    selected: String,
+    onSelected: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    glass: Boolean = false,
+    height: androidx.compose.ui.unit.Dp = 46.dp,
+    indicatorProgress: Float? = null
+) {
+    val colors = CastflowTokens.colors
+    val shape = RoundedCornerShape(32.dp)
+    val selectedIndex = labels.indexOf(selected).coerceAtLeast(0)
+    val animatedIndicator by animateFloatAsState(
+        targetValue = selectedIndex.toFloat(),
+        animationSpec = spring(1f, 420f),
+        label = "segmentSelection"
+    )
+    val indicator = indicatorProgress ?: animatedIndicator
+    val body: @Composable () -> Unit = {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val cell = maxWidth / labels.size.coerceAtLeast(1)
+            Box(
+                Modifier
+                    .offset { androidx.compose.ui.unit.IntOffset((cell * indicator).roundToPx(), 0) }
+                    .padding(4.dp)
+                    .width((cell - 8.dp).coerceAtLeast(0.dp))
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(30.dp))
+                    .background(colors.selection)
+            )
+            Row(Modifier.fillMaxSize()) {
+                labels.forEach { label ->
+                    val active = label == selected
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .glassTap { if (!active) onSelected(label) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        LocalizedText(
+                            label,
+                            color = if (active) colors.accent else colors.text,
+                            fontSize = 14.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
+                        )
+                    }
+                }
+            }
+        }
+    }
+    if (glass) {
+        Glass(
+            modifier.fillMaxWidth().height(height),
+            shape = shape,
+            variant = GlassVariant.Standard
+        ) {
+            body()
+        }
+    } else {
+        Box(
+            modifier
+                .fillMaxWidth()
+                .height(height)
+                .clip(shape)
+                .background(colors.muted)
+                .border(.75.dp, colors.dividerStrong, shape)
+        ) {
+            body()
+        }
+    }
+}
+
+@Composable
 private fun GlassSearchField(
     query: String,
     onQueryChange: (String) -> Unit,
-    statusBarTop: androidx.compose.ui.unit.Dp,
+    onSearch: () -> Unit,
+    expandedTop: androidx.compose.ui.unit.Dp,
+    compactTop: androidx.compose.ui.unit.Dp,
     compactProgress: Float,
     modifier: Modifier = Modifier
 ) {
     val colors = CastflowTokens.colors
+    val keyboard = LocalSoftwareKeyboardController.current
     val progress = compactProgress.coerceIn(0f, 1f)
     val fieldHeight = lerp(56.dp, 40.dp, progress)
-    val fieldTop = lerp(statusBarTop + 92.dp, statusBarTop + 28.dp, progress)
-    val fieldEnd = lerp(22.dp, 82.dp, progress)
-    val cornerRadius = lerp(18.dp, 20.dp, progress)
+    val fieldTop = lerp(expandedTop, compactTop, progress)
+    val fieldEnd = lerp(22.dp, 82.dp, searchFieldHorizontalProgress(progress))
     Box(
         modifier
             .fillMaxWidth()
@@ -757,14 +945,19 @@ private fun GlassSearchField(
     ) {
         Glass(
             Modifier.fillMaxWidth().height(fieldHeight),
-            shape = RoundedCornerShape(cornerRadius),
-            variant = GlassVariant.Control
+            shape = RoundedCornerShape(32.dp),
+            variant = GlassVariant.Standard
         ) {
             BasicTextField(
                 value = query,
                 onValueChange = onQueryChange,
                 modifier = Modifier.fillMaxSize(),
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = {
+                    keyboard?.hide()
+                    onSearch()
+                }),
                 textStyle = TextStyle(color = colors.text, fontSize = 16.sp, lineHeight = 20.sp),
                 cursorBrush = SolidColor(colors.accent),
                 decorationBox = { innerTextField ->
@@ -793,6 +986,22 @@ private fun GlassSearchField(
                                 )
                             }
                             innerTextField()
+                        }
+                        if (query.isNotEmpty()) {
+                            Box(
+                                Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .glassTap { onQueryChange("") },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                LocalizedIcon(
+                                    Icons.Rounded.Close,
+                                    "清除搜索",
+                                    Modifier.size(18.dp),
+                                    tint = colors.secondaryText
+                                )
+                            }
                         }
                     }
                 }

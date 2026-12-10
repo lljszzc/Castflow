@@ -15,7 +15,7 @@ import java.net.URLEncoder
 
 private val numericId = Regex("\\d+")
 
-data class PodcastItem(val id: String, val type: String, val title: String, val author: String, val artwork: String, val audio: String, val description: String, val duration: Long, val url: String = "", val showId: String = "")
+data class PodcastItem(val id: String, val type: String, val title: String, val author: String, val artwork: String, val audio: String, val description: String, val duration: Long, val url: String = "", val showId: String = "", val feedUrl: String = "", val guid: String = "")
 data class EditorialSection(val id: String, val title: String, val items: List<PodcastItem>)
 data class BrowseCategory(val id: String, val title: String, val artwork: String, val route: String, val color: Long = 0xFFE9EDF4)
 data class PageResult<T>(val items: List<T>, val cursors: List<String> = emptyList())
@@ -132,7 +132,7 @@ fun JSONObject.item(): PodcastItem {
     }
     return PodcastItem(optString("id"), optString("type"), a.optString("name"), a.optString("artistName"),
         a.optJSONObject("artwork")?.optString("url")?.replace("{w}","600")?.replace("{h}","600")?.replace("{f}","jpg") ?: "",
-        a.optString("assetUrl"), a.optJSONObject("description")?.optString("standard") ?: "", a.optLong("durationInMilliseconds"), url, showId)
+        a.optString("assetUrl"), a.optJSONObject("description")?.optString("standard") ?: "", a.optLong("durationInMilliseconds"), url, showId, a.optString("feedUrl"), a.optString("guid"))
 }
 class Api(
     private val userToken: () -> String?,
@@ -302,12 +302,12 @@ class Api(
         val payload = request("/v1/editorial/$storefront/groupings?platform=web&name=podcasts&include%5Bgroupings%5D=category&l=${contentLanguage()}")
         parseEditorialSections(payload)
     }
-    suspend fun search(term: String): PageResult<PodcastItem> {
-        return resultsPage(request("/v1/catalog/$storefront/search?term=${URLEncoder.encode(term,"UTF-8")}&types=podcasts,podcast-episodes&limit=20"))
+    suspend fun search(term: String, category: String = "节目"): PageResult<PodcastItem> {
+        return resultsPage(request(searchPath(term, storefront, category)))
     }
     suspend fun library(path: String): PageResult<PodcastItem> = page(request("/v1/me/$path?limit=30", true))
     suspend fun episodes(id: String): PageResult<PodcastItem> = page(request("/v1/catalog/$storefront/podcasts/$id?include=episodes").optJSONArray("data")?.optJSONObject(0)?.optJSONObject("relationships")?.optJSONObject("episodes") ?: JSONObject())
-    suspend fun episode(id: String): PodcastItem = request("/v1/catalog/$storefront/podcast-episodes/$id").getJSONArray("data").getJSONObject(0).item()
+    suspend fun episode(id: String): PodcastItem = request("/v1/catalog/$storefront/podcast-episodes/$id?extend=feedUrl").getJSONArray("data").getJSONObject(0).item()
     suspend fun update(item: PodcastItem, add: Boolean) {
         require(item.id.matches(numericId))
         val kind = if (item.type == "podcasts") "podcasts" else "podcast-episodes"
@@ -321,4 +321,9 @@ class Api(
         require(id.matches(numericId))
         request("/v1/me/playback/positions/podcast-episodes/$id", true, "PUT", JSONObject().put("type","playback-positions").put("attributes", JSONObject().put("positionInMilliseconds",position).put("completed",completed).put("recordedAtTimestamp",timestamp)))
     }
+}
+
+internal fun searchPath(term: String, storefront: String, category: String): String {
+    val types = if (category == "单集") "podcast-episodes" else "podcasts"
+    return "/v1/catalog/$storefront/search?term=${URLEncoder.encode(term, "UTF-8")}&types=$types&limit=20"
 }

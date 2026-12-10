@@ -93,7 +93,7 @@ class Downloads(private val context: Context) {
 internal fun downloadRecord(item: PodcastItem, downloadId: Long): JSONObject = JSONObject()
     .put("downloadId", downloadId).put("title", item.title).put("author", item.author)
     .put("artwork", item.artwork).put("duration", item.duration).put("audio", item.audio)
-    .put("showId", item.showId)
+    .put("showId", item.showId).put("feedUrl", item.feedUrl).put("guid", item.guid)
 
 internal fun downloadItem(id: String, record: JSONObject): PodcastItem = PodcastItem(
     id,
@@ -104,7 +104,9 @@ internal fun downloadItem(id: String, record: JSONObject): PodcastItem = Podcast
     record.optString("audio"),
     "",
     record.optLong("duration"),
-    showId = record.optString("showId")
+    showId = record.optString("showId"),
+    feedUrl = record.optString("feedUrl"),
+    guid = record.optString("guid")
 )
 
 internal fun isLiveDownloadStatus(status: Int?): Boolean = status == DownloadManager.STATUS_PENDING ||

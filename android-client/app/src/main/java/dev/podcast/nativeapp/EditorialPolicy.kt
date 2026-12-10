@@ -1,4 +1,6 @@
 package dev.podcast.nativeapp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 
 // Only editorial UI headings are normalized; programme names retain their original spelling.
 private val editorialSimplifications = mapOf(
@@ -45,3 +47,9 @@ fun mergeDiscovery(previews: List<EditorialSection>, editorial: List<EditorialSe
         if (preview.items.isEmpty()) preview.copy(items = byTitle[preview.title]?.items.orEmpty().take(6)) else preview
     } + editorial.filter { editorialTitle(it.title) !in titles }
 }
+
+internal fun shelfCardWidth(availableWidth: Dp, spacing: Dp = 12.dp): Dp =
+    ((availableWidth - spacing * 2) / 2.35f).coerceIn(108.dp, 138.dp)
+
+internal fun visibleThirdCardWidth(availableWidth: Dp, spacing: Dp = 12.dp): Dp =
+    (availableWidth - shelfCardWidth(availableWidth, spacing) * 2 - spacing * 2).coerceAtLeast(0.dp)

@@ -4,12 +4,17 @@ import android.content.Context
 import android.webkit.CookieManager
 
 class CastflowGraph private constructor(context: Context) {
+    init {
+        MoonshineRecognitionRuntime.configure()
+    }
+
     private val appContext = context.applicationContext
     val pageCache = PageDiskCache(appContext)
     val downloads = Downloads(appContext)
     val progress = ProgressStore(appContext)
     val libraryPreferences = LibraryPreferences(appContext)
     val api = Api(::mediaUserToken)
+    val subtitles = SubtitleManager(appContext, api)
 
     internal fun mediaUserToken(): String? =
         CookieManager.getInstance().getCookie("https://podcasts.apple.com")

@@ -1,5 +1,6 @@
 package dev.podcast.nativeapp
 
+import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,10 +26,14 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -40,11 +45,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import androidx.core.content.edit
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.chrisbanes.haze.hazeSource
 
 @Composable
@@ -55,6 +62,7 @@ fun SettingsScreen(
     signedIn: Boolean,
     preferences: LibraryPreferences,
     player: Player?,
+    subtitles: SubtitleManager,
     autoCheckUpdatesEnabled: Boolean,
     onAutoCheckUpdatesChanged: (Boolean) -> Unit,
     onDismiss: () -> Unit,
@@ -63,9 +71,16 @@ fun SettingsScreen(
     onCheckUpdate: () -> Unit
 ) {
     val colors = CastflowTokens.colors
+    val context = LocalContext.current
     BackHandler(onBack = onDismiss)
     var wifiOnly by remember { mutableStateOf(preferences.prefs.getBoolean("wifiOnly", true)) }
     var speed by remember { mutableStateOf(preferences.prefs.getFloat("speed", 1f)) }
+    val onDeviceSubtitles by subtitles.enabled.collectAsStateWithLifecycle()
+    val subtitleLanguage by subtitles.language.collectAsStateWithLifecycle()
+    val subtitleVariant by subtitles.variant.collectAsStateWithLifecycle()
+    val subtitleModel by subtitles.modelState.collectAsStateWithLifecycle()
+    var showSubtitleLanguage by remember { mutableStateOf(false) }
+    var showSubtitleVariant by remember { mutableStateOf(false) }
     val settingsGlass = LocalGlassState.current
 
     Surface(
@@ -165,6 +180,90 @@ fun SettingsScreen(
                     }
                 }
             }
+            SettingsSectionLabel("字幕")
+            SettingsCard {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SettingsIcon(Icons.Rounded.Subtitles)
+                    Column(Modifier.weight(1f).padding(horizontal = 13.dp)) {
+                        LocalizedText("端侧字幕", fontSize = 18.sp)
+                        LocalizedText(
+                            "原生字幕默认启用；端侧识别使用 Moonshine 模型，可能增加耗电",
+                            color = colors.secondaryText,
+                            fontSize = 13.sp
+                        )
+                    }
+                    GlassToggle(
+                        checked = onDeviceSubtitles,
+                        onCheckedChange = subtitles::setOnDeviceEnabled
+                    )
+                }
+                SettingsDivider()
+                SettingsActionRow(
+                    title = "端侧识别语言",
+                    subtitle = SubtitleLanguages.displayName(subtitleLanguage),
+                    icon = Icons.Rounded.Language,
+                    onClick = { if (!subtitleModel.busy) showSubtitleLanguage = true }
+                )
+                SettingsDivider()
+                SettingsActionRow(
+                    title = "模型规格",
+                    subtitle = if (subtitleVariant == SubtitleModelVariant.TinyStreaming) {
+                        "Tiny · 更省电"
+                    } else {
+                        "Small · 更准确"
+                    },
+                    icon = Icons.Rounded.Tune,
+                    onClick = { if (!subtitleModel.busy) showSubtitleVariant = true }
+                )
+                SettingsDivider()
+                SettingsActionRow(
+                    title = "Moonshine 模型",
+                    subtitle = when {
+                        subtitleModel.busy ->
+                            "端侧模型下载中 ${(subtitleModel.downloadProgress * 100).toInt()}%"
+                        subtitleModel.ready ->
+                            "已下载 · ${Formatter.formatShortFileSize(context, subtitleModel.storageBytes)}"
+                        subtitleModel.error != null -> subtitleModel.error.orEmpty()
+                        subtitleModel.storageBytes > 0 ->
+                            "未下载 · ${Formatter.formatShortFileSize(context, subtitleModel.storageBytes)}"
+                        subtitleModel.expectedBytes > 0 ->
+                            "未下载 · ${Formatter.formatShortFileSize(context, subtitleModel.expectedBytes)}"
+                        else -> "未下载"
+                    },
+                    icon = Icons.Rounded.Download,
+                    onClick = {
+                        if (subtitleModel.busy) {
+                            Unit
+                        } else if (subtitleModel.ready) {
+                            subtitles.deleteModel()
+                        } else {
+                            subtitles.clearModelError()
+                            subtitles.downloadModel()
+                        }
+                    }
+                ) {
+                    LocalizedText(
+                        when {
+                            subtitleModel.busy -> "下载中"
+                            subtitleModel.ready -> "删除"
+                            else -> "下载"
+                        },
+                        color = if (subtitleModel.ready) colors.error else colors.accent,
+                        fontSize = 13.sp
+                    )
+                }
+                if (subtitleModel.busy) {
+                    LinearProgressIndicator(
+                        progress = { subtitleModel.downloadProgress },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                        color = colors.accent,
+                        trackColor = colors.accentContainer
+                    )
+                }
+            }
             SettingsSectionLabel("下载")
             SettingsCard {
                 Row(
@@ -255,6 +354,34 @@ fun SettingsScreen(
             }
         }
         }
+    }
+    if (showSubtitleLanguage) {
+        SoftOptions(
+            "端侧识别语言",
+            SubtitleLanguages.supported.map { code ->
+                SubtitleLanguages.displayName(code) to {
+                    subtitles.setLanguage(code)
+                    showSubtitleLanguage = false
+                }
+            },
+            { showSubtitleLanguage = false }
+        )
+    }
+    if (showSubtitleVariant) {
+        SoftOptions(
+            "模型规格",
+            SubtitleModelVariant.supportedFor(subtitleLanguage).map { variant ->
+                (if (variant == SubtitleModelVariant.TinyStreaming) {
+                    "Tiny · 更省电"
+                } else {
+                    "Small · 更准确"
+                }) to {
+                    subtitles.setVariant(variant)
+                    showSubtitleVariant = false
+                }
+            },
+            { showSubtitleVariant = false }
+        )
     }
 }
 

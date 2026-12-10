@@ -1,16 +1,20 @@
 package dev.podcast.nativeapp
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,6 +49,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
@@ -101,9 +106,9 @@ private class AnchoredMenuPositionProvider(
 fun GlassMenu(
     anchorBounds: Rect,
     actions: List<GlassMenuAction>,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    inline: Boolean = false
 ) {
-    val colors = CastflowTokens.colors
     val density = LocalDensity.current
     val window = LocalWindowInfo.current.containerSize
     val menuWidth = with(density) {
@@ -112,14 +117,15 @@ fun GlassMenu(
     val menuHeight = 10.dp + 52.dp * actions.size + 7.dp * actions.count { it.dividerAfter }
     val marginPx = with(density) { 12.dp.roundToPx() }
     val gapPx = with(density) { 8.dp.roundToPx() }
+    val anchor = IntRect(
+        left = anchorBounds.left.toInt(),
+        top = anchorBounds.top.toInt(),
+        right = anchorBounds.right.toInt(),
+        bottom = anchorBounds.bottom.toInt()
+    )
     val provider = remember(anchorBounds, marginPx, gapPx) {
         AnchoredMenuPositionProvider(
-            IntRect(
-                left = anchorBounds.left.toInt(),
-                top = anchorBounds.top.toInt(),
-                right = anchorBounds.right.toInt(),
-                bottom = anchorBounds.bottom.toInt()
-            ),
+            anchor,
             marginPx,
             gapPx
         )
@@ -141,59 +147,112 @@ fun GlassMenu(
         }
     }
 
-    Popup(
-        popupPositionProvider = provider,
-        onDismissRequest = { close() },
-        properties = PopupProperties(focusable = true)
-    ) {
-        Glass(
-            Modifier
-                .width(menuWidth)
-                .height(menuHeight)
-                .graphicsLayer {
-                    transformOrigin = TransformOrigin(1f, 0f)
-                    alpha = progress.value
-                    scaleX = .96f + .04f * progress.value
-                    scaleY = scaleX
-                    translationY = (1f - progress.value) * -6.dp.toPx()
-                },
-            shape = RoundedCornerShape(28.dp)
-        ) {
-            Column(Modifier.padding(5.dp)) {
-                actions.forEachIndexed { index, item ->
-                    val rowAlpha by animateFloatAsState(
-                        if (selected == -1 || selected == index) 1f else .55f,
-                        tween(120),
-                        label = "menuRow"
+    val surfaceModifier = Modifier
+        .width(menuWidth)
+        .height(menuHeight)
+        .graphicsLayer {
+            transformOrigin = TransformOrigin(1f, 0f)
+            alpha = progress.value
+            scaleX = .96f + .04f * progress.value
+            scaleY = scaleX
+            translationY = (1f - progress.value) * -6.dp.toPx()
+        }
+    val onSelect: (Int) -> Unit = { index ->
+        if (!closing) {
+            selected = index
+            close(actions[index].action)
+        }
+    }
+
+    if (inline) {
+        BackHandler(onBack = { close() })
+        val position = remember(anchor, window, menuWidth, menuHeight) {
+            glassMenuPosition(
+                anchor = anchor,
+                popupSize = IntSize(
+                    with(density) { menuWidth.roundToPx() },
+                    with(density) { menuHeight.roundToPx() }
+                ),
+                windowSize = window,
+                margin = marginPx,
+                gap = gapPx
+            )
+        }
+        Box(Modifier.fillMaxSize().zIndex(10f)) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { close() }
                     )
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .graphicsLayer { alpha = rowAlpha }
-                            .background(
-                                if (selected == index) colors.selection else Color.Transparent,
-                                RoundedCornerShape(18.dp)
-                            )
-                            .glassTap {
-                                if (!closing) {
-                                    selected = index
-                                    close(item.action)
-                                }
-                            }
-                            .padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(11.dp)
-                    ) {
-                        LocalizedIcon(item.icon, null, Modifier.size(22.dp), tint = colors.text)
-                        LocalizedText(item.title, fontSize = 16.sp, color = colors.text)
-                    }
-                    if (item.dividerAfter) {
-                        HorizontalDivider(
-                            Modifier.padding(horizontal = 14.dp, vertical = 3.dp),
-                            color = colors.dividerStrong
+            )
+            GlassMenuSurface(
+                actions = actions,
+                selected = selected,
+                onSelect = onSelect,
+                modifier = Modifier.offset { position }.then(surfaceModifier)
+            )
+        }
+    } else {
+        Popup(
+            popupPositionProvider = provider,
+            onDismissRequest = { close() },
+            properties = PopupProperties(focusable = true)
+        ) {
+            GlassMenuSurface(
+                actions = actions,
+                selected = selected,
+                onSelect = onSelect,
+                modifier = surfaceModifier
+            )
+        }
+    }
+}
+
+@Composable
+private fun GlassMenuSurface(
+    actions: List<GlassMenuAction>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier
+) {
+    val colors = CastflowTokens.colors
+    Glass(
+        modifier,
+        shape = RoundedCornerShape(28.dp),
+        variant = GlassVariant.Standard
+    ) {
+        Column(Modifier.padding(5.dp)) {
+            actions.forEachIndexed { index, item ->
+                val rowAlpha by animateFloatAsState(
+                    if (selected == -1 || selected == index) 1f else .55f,
+                    tween(120),
+                    label = "menuRow"
+                )
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .graphicsLayer { alpha = rowAlpha }
+                        .background(
+                            if (selected == index) colors.selection else Color.Transparent,
+                            RoundedCornerShape(18.dp)
                         )
-                    }
+                        .glassTap { onSelect(index) }
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(11.dp)
+                ) {
+                    LocalizedIcon(item.icon, null, Modifier.size(22.dp), tint = colors.text)
+                    LocalizedText(item.title, fontSize = 16.sp, color = colors.text)
+                }
+                if (item.dividerAfter) {
+                    HorizontalDivider(
+                        Modifier.padding(horizontal = 14.dp, vertical = 3.dp),
+                        color = colors.dividerStrong
+                    )
                 }
             }
         }
